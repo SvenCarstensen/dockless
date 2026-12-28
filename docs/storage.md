@@ -251,6 +251,11 @@ hides a name in the image. An opaque directory hides the whole image directory b
 Changing an image entry copies it up. For a file, dockless makes a host object for its contents
 (a clone where possible) before adding the row.
 
+Threads and containers can change a name between an open's lookup and the open itself. The open then
+starts over from the lookup, permissions included: `O_CREAT` alone opens the file another made, or makes
+one again if it has gone, `O_EXCL` gives `EEXIST` for one that is there, and an open without `O_CREAT`
+gives `ENOENT` only when the name is missing. The host file of a name found is never created by an open.
+
 ### Containers and build stages
 
 The engine runs in the root's host directory. Its working directory has no host path, so the

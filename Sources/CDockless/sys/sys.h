@@ -448,6 +448,7 @@ int ov_ns_getattr(uint64_t ino, struct stat *st);
 int ov_ns_getrow(uint64_t ino, struct stat *st);
 int ov_ns_walk(const char *c, size_t n, uint64_t *ino);
 int ov_ns_parent(const char *c, size_t n, uint64_t *pino, const char **name, size_t *nl);
+extern __thread int ov_open_fl, ov_opened;
 int ov_ns_make(const char *c, size_t n, uint32_t mode, uint32_t uid, uint32_t gid, uint64_t rdev, uint64_t data, const char *target, size_t tl, uint64_t *ino, char *hp);
 int ov_ns_sock(const char *guest, char *host);
 int ov_ns_sock_bound(void);

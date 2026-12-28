@@ -1031,6 +1031,31 @@ import Testing
         #expect(a.stdout == (1...8).map { "60\($0 % 7) \($0):\($0) 3 \($0)\($0) n\($0)\n" }.joined(), "\(a.stderr)")
     }
 
+    // one path opened with O_CREAT while others make, remove and replace it, in a root, a volume and by two
+    // containers on one volume; no host file is left that no name has
+    @Test func opensRacingForOneName() async throws {
+        let layers = LayerTests()
+        let race = "/tmp/dockless-tests/creatrace"
+        func objects(_ store: String) -> [String] { layers.contents("\(store)/data").filter { $0.contains("/") } }
+        let root = layers.upper("race", store: true)
+        let r = try layers.layered(root, ["/bin/sh", "-c", "mkdir -m 777 /race && \(race) /race"])
+        #expect(r.stdout == "creat race ok\n", "\(r.stderr)")
+        #expect(objects(root) == [])
+        let v = layers.upper("race-v", store: true)
+        let w = try layers.layered(
+            layers.upper("race-w", store: true), ["/bin/sh", "-c", "mkdir -m 777 /v/race && \(race) /v/race && rmdir /v/race"], options: ["-v", "\(v):/v"])
+        #expect(w.stdout == "creat race ok\n", "\(w.stderr)")
+        #expect(objects(v) == [])
+        let ra = layers.upper("race-a", store: true)
+        let rb = layers.upper("race-b", store: true)
+        async let b = layers.layered(rb, [race, "/v", "b", "a"], options: ["-v", "\(v):/v"])
+        let a = try layers.layered(ra, [race, "/v", "a", "b"], options: ["-v", "\(v):/v"])
+        let bo = try await b
+        #expect(a.stdout == "creat race ok\n", "\(a.stderr)")
+        #expect(bo.stdout == "creat race ok\n", "\(bo.stderr)")
+        #expect(objects(v).count == 2, "a and b alone")
+    }
+
     // a directory written through, a single file read-only, and leaving a mount by ..
     @Test func bindMounts() throws {
         let m = "\(F.data)/mount"

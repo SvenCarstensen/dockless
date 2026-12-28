@@ -389,6 +389,9 @@ int ov_ns_parent(const char *c, size_t n, uint64_t *pino, const char **name, siz
 // a new entry at canonical path c (its parent in the store): a regular file or a FIFO (its host object made
 // first), a socket (data: the host object a bind made, ns_data_new's id), a directory, a symlink (target),
 // a device. hp (if given): the host object's path; *ino its inode
+// an open's: the regular file ov_ns_make makes opened with these flags (-1: not), and kept open here once it has its
+// name, which another may take from it at once
+__thread int ov_open_fl = -1, ov_opened = -1;
 int ov_ns_make(const char *c, size_t n, uint32_t mode, uint32_t uid, uint32_t gid, uint64_t rdev, uint64_t data, const char *target, size_t tl, uint64_t *ino, char *hp) {
   nstore *s = ov_ns(), *ds = ov_nsp(c, n);
   uint64_t parent, id = 0, i = 0;
@@ -397,16 +400,22 @@ int ov_ns_make(const char *c, size_t n, uint32_t mode, uint32_t uid, uint32_t gi
   if (ov_ns_parent(c, n, &parent, &name, &nl)) return -2;
   char h[1200];
   struct stat made = {0};
+  int fd = -1;
   if (S_ISSOCK(mode) && data) { id = data; ns_data_path(ds, id, h, sizeof h); }
   else if (S_ISREG(mode) || S_ISFIFO(mode)) {
     if (ov_tree_ro(c, n)) return -30;
     int r = ns_data_new(ds, &id, h, sizeof h);
     if (r) return r;
     if (S_ISFIFO(mode)) r = mkfifo(h, 0600) ? -lerr(errno) : 0;
-    else { int fd = open(h, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0600); r = fd < 0 || fstat(fd, &made) ? -lerr(errno) : 0; if (fd >= 0) close(fd); }
-    if (r) return r;
+    else {
+      fd = open(h, O_CREAT | O_EXCL | (ov_open_fl >= 0 ? ov_open_fl : O_WRONLY | O_CLOEXEC), 0600);
+      r = fd < 0 || fstat(fd, &made) ? -lerr(errno) : 0;
+    }
+    if (r) { if (fd >= 0) { close(fd); unlink(h); } return r; }
   }
   int r = ns_make(s, parent, name, nl, mode, uid, gid, rdev, id, target, tl, &i);
+  if (fd >= 0 && (r || ov_open_fl < 0)) close(fd);
+  else ov_opened = fd;
   if (r) { if (id && !data) unlink(h); ov_bump(); return r; }
   if (id) ns_mark(h, i);
   // (its tree as ns_inode_read finds it: a store mounted at two places is the first's, wherever this was made)

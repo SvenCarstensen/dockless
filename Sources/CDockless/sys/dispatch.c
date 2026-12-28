@@ -738,6 +738,7 @@ static int node_open(uint32_t mode, uint64_t rdev, char *hp) {
     for (size_t k = 0; k < sizeof mem / sizeof *mem; k++) if (mem[k].minor == (rdev & 0xff)) { strlcpy(hp, mem[k].host, 4096); return 0; }
   return -1;
 }
+#define OPEN_LOOKS 1000  // an open's lookups, while others change the name it opens
 void sys_dispatch(ctx_t *c) {
   uint64_t *x = c->x;
   int64_t r = -38;
@@ -1036,6 +1037,12 @@ void sys_dispatch(ctx_t *c) {
       dkl_open_created = dkl_open_tty = 0;
       if ((A2 & 020000000) && !(A2 & 010000000)) { r = tmpfile_open((int)A0, c->args->path[1], (int64_t)A2, (int64_t)A3, p1); break; }  // O_TMPFILE
       { const char *gp = c->args->path[1]; size_t gl = strlen(gp); if ((A2 & 0100) && gl && gp[gl - 1] == '/') { r = sys_create_slash((int)A0, gp); break; } }
+      // a name store's entry made, removed or replaced between the lookup and what is done by it, by another
+      // thread or a container on the same volume: looked up again, its permissions judged again (it may be
+      // another's file now). As many times as no race lasts: what stays so is the call's error
+      int looks = 0;
+    look_again:
+      if (looks) { ov_bump(); if ((r = perm_gate(c))) break; }  // (the change may be committed and not yet in the generation)
       char place[4096] = "";  // (in a mount: the guest path it is opened by, for a directory mounted twice)
       // an image's file reopened by its descriptor (/dev/fd/N, ov_resolve's held): what is opened is
       // checked to be that file (the image's entry's copy, or the copy it had) before anything of it
@@ -1043,7 +1050,7 @@ void sys_dispatch(ctx_t *c) {
       int dev = 0;  // (a device node's: p1 the Mac's own, node_l and node_g what the guest has there)
       struct lstat node_l;
       char node_g[4096];
-      int held = 0, ns_new = 0;  // (ns_new: made in the name store just now, its host file at p1)
+      int held = 0, ns_new = 0, ns_fd = -1, ns_found = 0;  // (ns_new: made in the name store just now, its host file at p1, open as ns_fd; ns_found: there already)
       uint64_t held_ino = 0;
       struct stat held_st = {0};
       if (dkl_open_host[0]) { strlcpy(p1, dkl_open_host, sizeof p1); dkl_open_host[0] = 0; strlcpy(place, dkl_open_place, sizeof place); }  // (resolved already: vm/'s /proc)
@@ -1077,18 +1084,25 @@ void sys_dispatch(ctx_t *c) {
             }
             else if (!wr && ((o.where == 2 && (S_ISREG(m) || S_ISDIR(m) || S_ISLNK(m))) || merged || ns_own)) { r = vfd_open(&o, (int)A2); early = 1; }
             else if (sys_ns_on() && o.where == 0) {  // O_CREAT: made in the store, opened below as one there
+              if (!(A2 & 040000)) ov_open_fl = oflags_l2d((int)A2 & ~01700);  // (O_DIRECTORY: opened by its path, for the error)
               early = ov_ns_create_at(&o, S_IFREG | ((uint32_t)A3 & 07777), 0, NULL, p1, NULL);
-              if (!early) ns_new = 1;
+              if (!early) { ns_new = 1; ns_fd = ov_opened; }
+              ov_open_fl = ov_opened = -1;
             }
           }
         }
         ov_names_unlock();
         if (early == 1) break;  // (the vfd)
+        if (early == -17 && !(A2 & 0200) && looks++ < OPEN_LOOKS) goto look_again;  // (O_CREAT alone: made meanwhile, that one opened)
         if (early) { r = early; break; }
         if (ns_new || dev) {}
         else if (ir == 0) {
-          if ((r = ov_host_of(&o, wr, p1))) break;
+          if ((r = ov_host_of(&o, wr, p1))) {
+            if ((r == -95 || r == -2) && sys_ns_on() && !o.held && looks++ < OPEN_LOOKS) goto look_again;  // (gone meanwhile)
+            break;
+          }
           if (o.held == 1) { held = 1; held_ino = o.e->st.ino; }
+          else ns_found = sys_ns_on();
         } else if (o.host[0]) {  // (in a mount, walked already; O_CREAT|O_EXCL: a link itself, as Linux)
           if (o.held == 2) { held = 2; held_st = o.ust; }
           strlcpy(p1, o.host, sizeof p1);
@@ -1149,7 +1163,7 @@ void sys_dispatch(ctx_t *c) {
       // O_CREAT through it: the file is there already (O_EXCL EEXIST, as on a link), nothing made by its
       // path, which may be gone or renamed meanwhile
       if (via_fd && (A2 & 0300) == 0300) { r = -17; break; }
-      if ((A2 & 3) && read_only_at(p1, place[0] ? place : NULL)) { r = -30; break; }  // EROFS
+      if ((A2 & 3) && read_only_at(p1, place[0] ? place : NULL)) { if (ns_fd >= 0) close(ns_fd); r = -30; break; }  // EROFS
       int fl = (oflags_l2d((int)A2) & ~O_NOFOLLOW) | O_NOFOLLOW_ANY | (dkl_open_tty ? O_NOCTTY : 0), created = 0;  // (ANY covers the last too; both together is EINVAL)
       // O_TRUNC with O_RDONLY, or through /dev/fd/N: the file opened first, then what it is decides, as
       // Linux has it (a directory EISDIR, a regular file truncated, EROFS on a read-only mount, a FIFO's
@@ -1158,7 +1172,10 @@ void sys_dispatch(ctx_t *c) {
       if (trunc) fl &= ~O_TRUNC;
       if (held) fl = (fl & ~(O_CREAT | O_EXCL)) | O_NONBLOCK;  // (nonblocking: a FIFO put there is not waited on)
       if (via_fd) fl &= ~(O_CREAT | O_EXCL);
-      if (ns_new) r = R(open(p1, fl & ~(O_CREAT | O_EXCL | O_TRUNC)));  // (made in the name store, empty, owned already)
+      if (ns_new || ns_found) {  // (named in the store, owned already; one just made is empty: no host file made here, which would have no name)
+        r = ns_fd >= 0 ? ns_fd : R(open(p1, fl & ~(O_CREAT | O_EXCL | (ns_new ? O_TRUNC : 0))));
+        if (r == -2 && !ns_new && looks++ < OPEN_LOOKS) goto look_again;  // (its last name removed meanwhile)
+      }
       else if ((A2 & 0100) && !held && !via_fd && read_only_at(p1, place[0] ? place : NULL)) {  // O_CREAT on a read-only mount: nothing made, as Linux has it
         struct stat es;
         if (fstatat(AT_FDCWD, p1, &es, NFA)) {  // EROFS where it would be made: in a directory there (no parent: ENOENT)
@@ -1213,7 +1230,7 @@ void sys_dispatch(ctx_t *c) {
         if (!same) { close((int)r); r = -2; break; }
         if (!(A2 & 04000)) fcntl((int)r, F_SETFL, fcntl((int)r, F_GETFL) & ~O_NONBLOCK);  // (the caller's blocking back)
       }
-      if (r >= 0 && trunc && !created) {  // (one this call made: empty already, nothing to truncate)
+      if (r >= 0 && trunc && !created && !ns_new) {  // (one this call made: empty already, nothing to truncate)
         struct stat st, ws;
         // (a file of /proc's, coredump_filter's: its value is the process's, not its file's length; Linux's
         // O_TRUNC changes nothing of one, so neither is its file truncated)
