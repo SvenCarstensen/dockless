@@ -190,8 +190,39 @@ int ov_ev_get(int t, uint64_t *pos, struct ov_event *out) {
   for (uint64_t sn = __atomic_load_n(&r->seen, __ATOMIC_ACQUIRE); sn < *pos && !__atomic_compare_exchange_n(&r->seen, &sn, *pos, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);) {}
   return 1;
 }
-// a host object's inode: the store's number on the file, the tree's from its place in this engine
-uint64_t ov_ns_inode(const char *path, int fd) {
+// The inodes of the host objects met: a host object is one inode's for good, and its host inode number is no other
+// file's later (APFS gives none twice; the birth time tells on a file system that does)
+#define HOC_SIZE 4096
+static struct { uint64_t dev, hino, ino; struct timespec born; } hoc[HOC_SIZE];
+static os_unfair_lock hoc_lock = OS_UNFAIR_LOCK_INIT;
+static unsigned hoc_slot(const struct stat *st) { return (unsigned)((st->st_ino * 0x9E3779B97F4A7C15ull) >> 40) & (HOC_SIZE - 1); }
+static void hoc_put(const struct stat *st, uint64_t i) {
+  unsigned k = hoc_slot(st);
+  os_unfair_lock_lock(&hoc_lock);
+  hoc[k].dev = (uint64_t)st->st_dev; hoc[k].hino = st->st_ino; hoc[k].born = st->st_birthtimespec; hoc[k].ino = i;
+  os_unfair_lock_unlock(&hoc_lock);
+}
+uint64_t ov_ns_known(const struct stat *st) {
+  if (!ov_isns) return 0;
+  unsigned k = hoc_slot(st);
+  os_unfair_lock_lock(&hoc_lock);
+  uint64_t i = hoc[k].ino && hoc[k].hino == st->st_ino && hoc[k].dev == (uint64_t)st->st_dev && hoc[k].born.tv_sec == st->st_birthtimespec.tv_sec &&
+               hoc[k].born.tv_nsec == st->st_birthtimespec.tv_nsec ? hoc[k].ino : 0;
+  os_unfair_lock_unlock(&hoc_lock);
+  return i;
+}
+static uint64_t ns_inode_read(const char *path, int fd);
+// a host object's inode (st: its stat)
+uint64_t ov_ns_inode(const struct stat *st, const char *path, int fd) {
+  uint64_t i = ov_ns_known(st);
+  if (i || !(i = ns_inode_read(path, fd))) return i;
+  struct stat now;
+  if (path && (lstat(path, &now) || now.st_ino != st->st_ino || now.st_dev != st->st_dev)) return i;  // (another file there by now)
+  hoc_put(st, i);
+  return i;
+}
+// the store's number on the file, the tree's from its place in this engine
+static uint64_t ns_inode_read(const char *path, int fd) {
   char v[24], p[PATH_MAX];
   if (!path) {
     if (fcntl(fd, F_GETPATH, p) < 0) return 0;
@@ -207,7 +238,7 @@ uint64_t ov_ns_inode(const char *path, int fd) {
   uint64_t i = strtoull(v, &end, 16) & ((1ull << NS_TSHIFT) - 1);
   return i && end == v + k ? (uint64_t)t << NS_TSHIFT | i : 0;
 }
-uint64_t ov_ns_object(int h) { return ov_ns_inode(NULL, h); }
+uint64_t ov_ns_object(int h) { struct stat st; return fstat(h, &st) ? 0 : ov_ns_inode(&st, NULL, h); }
 // the same for any descriptor: a directory, which has no object, by the guest path it was opened at (0: none in a
 // store, or an image's not copied up, which no one watches). *mode: the inode's
 uint64_t ov_ns_opened(int h, uint32_t *mode) {
@@ -308,6 +339,13 @@ int ov_ns_getattr(uint64_t ino, struct stat *st) {
   if (!r) ns_st(&a, st);
   return r;
 }
+// what the table has alone: a regular file's size and times not its host file's
+int ov_ns_getrow(uint64_t ino, struct stat *st) {
+  struct ns_attr a;
+  int r = ns_getrow(ov_ns(), ino, &a);
+  if (!r) ns_st(&a, st);
+  return r;
+}
 // the store's inode at canonical path c, remembered (by path, in the generation it was found in): 0 (*ino),
 // 1 a whiteout, -2 nothing (or no directory on the way)
 #define NSC_SIZE 16384
@@ -358,18 +396,21 @@ int ov_ns_make(const char *c, size_t n, uint32_t mode, uint32_t uid, uint32_t gi
   size_t nl;
   if (ov_ns_parent(c, n, &parent, &name, &nl)) return -2;
   char h[1200];
+  struct stat made = {0};
   if (S_ISSOCK(mode) && data) { id = data; ns_data_path(ds, id, h, sizeof h); }
   else if (S_ISREG(mode) || S_ISFIFO(mode)) {
     if (ov_tree_ro(c, n)) return -30;
     int r = ns_data_new(ds, &id, h, sizeof h);
     if (r) return r;
     if (S_ISFIFO(mode)) r = mkfifo(h, 0600) ? -lerr(errno) : 0;
-    else { int fd = open(h, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0600); r = fd < 0 ? -lerr(errno) : (close(fd), 0); }
+    else { int fd = open(h, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0600); r = fd < 0 || fstat(fd, &made) ? -lerr(errno) : 0; if (fd >= 0) close(fd); }
     if (r) return r;
   }
   int r = ns_make(s, parent, name, nl, mode, uid, gid, rdev, id, target, tl, &i);
   if (r) { if (id && !data) unlink(h); ov_bump(); return r; }
   if (id) ns_mark(h, i);
+  // (its tree as ns_inode_read finds it: a store mounted at two places is the first's, wherever this was made)
+  if (made.st_ino) hoc_put(&made, (i & ((1ull << NS_TSHIFT) - 1)) | (uint64_t)(ov_ntrees ? ov_tree_of_host(h, NULL) : 0) << NS_TSHIFT);
   if (hp) { if (id) strlcpy(hp, h, 1200); else hp[0] = 0; }
   if (ino) *ino = i;
   ov_bump();

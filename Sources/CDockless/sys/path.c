@@ -1362,7 +1362,8 @@ void host_to_guest(const char *host, char *out, size_t n) {
   int t = sys_ns_on() && ov_ntrees ? ov_tree_of_host(host, NULL) : 0;
   size_t hl = t ? strlen(ov_tree_host(t, NULL)) : rootlen;
   if (sys_ns_on() && (t || !strncmp(host, root, rootlen)) && !strncmp(host + hl, "/data/", 6)) {
-    uint64_t i = ov_ns_inode(host, -1);
+    struct stat hs;
+    uint64_t i = lstat(host, &hs) ? 0 : ov_ns_inode(&hs, host, -1);
     char g[4096];
     if (i && ns_path(ov_ns(), i, g, sizeof g) > 0) { strlcpy(out, g, n); return; }
     strlcpy(out, "/", n);  // (one no name has now: removed)

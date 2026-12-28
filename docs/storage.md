@@ -441,6 +441,11 @@ opens that file itself, since closing a descriptor of it would drop the locks SQ
 header is there twice. Two copies that differ mean a commit is being written, and the row is then read
 from the database. A regular file's size and times are its host file's, asked for each time.
 
+A host object belongs to one inode for good, so a process remembers which one by the host file's device,
+inode number and birth time (`ov_ns_inode` in [overlay.c](../Sources/CDockless/sys/overlay.c)), from its
+making or from the first read of its `dev.tnayuki.dockless.ino`. A host file without the attribute is not
+remembered, since it may be set later.
+
 ### Watching (inotify)
 
 Guest directories have no host paths for FSEvents to watch. As on Linux, inotify watches

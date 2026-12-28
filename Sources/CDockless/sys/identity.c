@@ -314,6 +314,7 @@ static int dk_xattrs(const struct stat *st, const char *path, int fd) {
     if (f >= 0) close(f);
     return have == 7 ? 0 : have;
   }
+  if (ov_ns_known(st)) return 4;  // (whatever else it has is not the guest's)
   unsigned h = (unsigned)((st->st_ino * 0x9E3779B97F4A7C15ull ^ (uint64_t)st->st_dev) >> 50) & (XC_SIZE - 1);
   os_unfair_lock_lock(&xc_lock);
   int hit = xcache[h].used && xcache[h].ino == st->st_ino && xcache[h].dev == (uint64_t)st->st_dev &&
@@ -350,10 +351,10 @@ static int dk_xattrs_list(const char *path, int fd) {
 // a name store's host object (have's bit 4: sys/overlay.c): its inode's attributes there, the guest's (1)
 static int ns_of(const struct stat *st, const char *path, int fd, struct stat *out, uint64_t *ino) {
   if (!sys_ns_on() || S_ISLNK(st->st_mode)) return 0;
-  uint64_t i = ov_ns_inode(path, path ? -1 : fd);
+  uint64_t i = ov_ns_inode(st, path, path ? -1 : fd);
   if (!i) return 0;
   if (ino) *ino = i;
-  return out ? !ov_ns_getattr(i, out) : 1;
+  return out ? !ov_ns_getrow(i, out) : 1;  // (its size and times are in st)
 }
 static int ns_ino_of(const char *path, int fd, uint64_t *ino) {
   struct stat st;
