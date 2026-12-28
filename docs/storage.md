@@ -396,7 +396,8 @@ RUN, locked users hold it through RUN, and a private user finding it busy gets a
 
 - **Each change is one transaction** (`BEGIN IMMEDIATE`). The journal is WAL with `synchronous=NORMAL`: a
   crash of dockless loses nothing committed. A crash of the Mac may lose the last transactions, never the
-  database's consistency.
+  database's consistency. The log is written into the database, and both synced, each 4000 pages (16 MB),
+  not SQLite's 1000: a sync holds up every other change of the store.
 - **A host object is made before the rows that name it are committed.** It is removed only after those
   rows are gone. A crash halfway leaves, at most, a host object that no row names, which `ns_gc` removes.
 - **The `dev.tnayuki.dockless.ino` attribute is set right after the row commits.** A crash between the two

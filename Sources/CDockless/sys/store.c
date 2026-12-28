@@ -120,6 +120,7 @@ int ns_open(const char *dir, int create, nstore **out) {
   sqlite3_busy_timeout(s->db, 30000);
   if (create && sqlite3_exec(s->db, "PRAGMA application_id=0x646b6c6e", NULL, NULL, NULL) != SQLITE_OK) goto fail;  // dkln, in the file before WAL
   if (sqlite3_exec(s->db, "PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;", NULL, NULL, NULL) != SQLITE_OK) goto fail;
+  sqlite3_wal_autocheckpoint(s->db, 4000);  // (16 MB of log: a checkpoint syncs both files, with every name's change waiting)
   if (create) {
     if (sqlite3_exec(s->db, "BEGIN IMMEDIATE", NULL, NULL, NULL) != SQLITE_OK) goto fail;
     if (sqlite3_exec(s->db, SCHEMA, NULL, NULL, NULL) != SQLITE_OK) { sqlite3_exec(s->db, "ROLLBACK", NULL, NULL, NULL); goto fail; }
