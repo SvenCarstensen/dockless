@@ -1176,25 +1176,29 @@ int ov_host_path(int dirfd, const char *guest, int follow, int write, char *out)
   int r = ov_at(dirfd, guest, follow, &o);
   if (r == 1 && o.host[0]) { strlcpy(out, o.host, 4096); sys_lookup_note(o.canon); return 0; }  // (in a mount, walked already)
   if (r == 1 && o.canon[0] == '/') return resolve_at(root, o.canon, out, follow, 0);
-  if (r) return r;
-  if (o.held == 3 || (o.held && !ov_still(&o))) return -2;  // (gone: no path to write it at)  // (an image's file reopened by its descriptor, gone from its path)
-  if (o.where == 2 && (r = ov_copy_up(o.canon, o.cl))) return r;
-  if (o.where == 0) {
+  return r ? r : ov_host_of(&o, write, out);
+}
+// the same for what ov_at found in the layers
+int ov_host_of(const struct ovr *o, int write, char *out) {
+  int r;
+  if (o->held == 3 || (o->held && !ov_still(o))) return -2;  // (gone: no path to write it at)  // (an image's file reopened by its descriptor, gone from its path)
+  if (o->where == 2 && (r = ov_copy_up(o->canon, o->cl))) return r;
+  if (o->where == 0) {
     struct stat st;
     if (write) {
-      if ((r = parent_up(o.canon, o.cl))) return r;
-      ov_unwhite(o.canon, o.cl);
-    } else if (up_get(o.canon, o.cl, &st) == 2) return -2;
+      if ((r = parent_up(o->canon, o->cl))) return r;
+      ov_unwhite(o->canon, o->cl);
+    } else if (up_get(o->canon, o->cl, &st) == 2) return -2;
   }
   if (write) ov_pending = 1;
   if (ov_isns) {  // (a file's host object; what has none, or is not there, is the store's to answer)
     char hp[1200];
-    if ((r = ov_ns_host(o.canon, o.cl, hp, NULL, NULL))) return r == -95 ? -95 : write ? -95 : -2;
-    if (write && ov_tree_ro(o.canon, o.cl)) return -30;
+    if ((r = ov_ns_host(o->canon, o->cl, hp, NULL, NULL))) return r == -95 ? -95 : write ? -95 : -2;
+    if (write && ov_tree_ro(o->canon, o->cl)) return -30;
     strlcpy(out, hp, 4096);
     return 0;
   }
-  up_host(o.canon, o.cl, out);
+  up_host(o->canon, o->cl, out);
   return 0;
 }
 

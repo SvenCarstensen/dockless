@@ -428,6 +428,7 @@ int ov_at(int dirfd, const char *guest, int follow, struct ovr *o);
 int ov_copy_up(const char *c, size_t n);
 int ov_whiteout(const char *c, size_t n);
 int ov_host_path(int dirfd, const char *guest, int follow, int write, char *out);
+int ov_host_of(const struct ovr *o, int write, char *out);
 void ov_made_dir(const char *h);
 int ov_list(const char *c, size_t n, struct ov_dent **out, int *count);
 int ov_lower_visible(const char *c, size_t n);

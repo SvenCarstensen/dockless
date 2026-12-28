@@ -1087,7 +1087,7 @@ void sys_dispatch(ctx_t *c) {
         if (early) { r = early; break; }
         if (ns_new || dev) {}
         else if (ir == 0) {
-          if ((r = ov_host_path((int)A0, gp, follow, wr, p1))) break;
+          if ((r = ov_host_of(&o, wr, p1))) break;
           if (o.held == 1) { held = 1; held_ino = o.e->st.ino; }
         } else if (o.host[0]) {  // (in a mount, walked already; O_CREAT|O_EXCL: a link itself, as Linux)
           if (o.held == 2) { held = 2; held_st = o.ust; }
