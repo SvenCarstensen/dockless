@@ -2241,7 +2241,7 @@ int vm_syscall(vtask_t *t) {
       }
       // a running program's file opened for writing: ETXTBSY, as Linux's deny_write_access (any process's program,
       // by the name /proc/<pid>/exe gives, the opened file's guest path: a link of another name to it too)
-      if (r >= 0 && nr == 56 && (saved[2] & 3) && !(saved[2] & 010000000) && args.path[1]) {
+      if (r >= 0 && nr == 56 && (saved[2] & 3) && !(saved[2] & 010000000) && args.path[1] && !dkl_open_created) {  // (one it made is no one's program yet)
         struct stat st;
         char g[4096];
         if (!fstat((int)r, &st) && S_ISREG(st.st_mode) && !sys_fd_guest((int)r, g, sizeof g) && exe_named(g, 0)) {
