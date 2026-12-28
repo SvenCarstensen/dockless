@@ -49,6 +49,7 @@ int ns_data_new(nstore *s, uint64_t *id, char *out, size_t n);
 
 int ns_lookup(nstore *s, uint64_t parent, const char *name, size_t n, uint64_t *ino);
 int ns_getattr(nstore *s, uint64_t ino, struct ns_attr *a);
+int ns_getrow(nstore *s, uint64_t ino, struct ns_attr *a);  // what the table has alone: a regular file's size and times not its host file's
 int64_t ns_readlink(nstore *s, uint64_t ino, char *out, size_t n);
 
 int ns_make(nstore *s, uint64_t parent, const char *name, size_t n, uint32_t mode, uint32_t uid, uint32_t gid, uint64_t rdev, uint64_t data,

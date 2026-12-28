@@ -463,6 +463,83 @@ private let root = UInt64(NS_ROOT)
         #expect(ns_chmod(t.s, rroot, 0o700) == -30)
     }
 
+    /// another process's change to names.db: the system's sqlite3
+    private func elsewhere(_ t: NS, _ sql: String) throws {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/sqlite3")
+        p.arguments = ["-cmd", ".timeout 30000", t.dir + "/store/names.db", sql]
+        try p.run()
+        p.waitUntilExit()
+        #expect(p.terminationStatus == 0)
+    }
+
+    // a connection keeps the rows it read: none may outlast another's change, or its own
+    @Test func rowsKeptAreReadAgainAfterAnyChange() throws {
+        let a = NS()
+        let b = NS(dir: a.dir)
+        let (_, f) = a.file(root, "f", "text")
+        let v = Array("v".utf8)
+        for i in 0..<200 {
+            let who = i % 2 == 0 ? a : b
+            let other = i % 2 == 0 ? b : a
+            #expect(other.attr(f).1.mode == who.attr(f).1.mode)  // (kept by both)
+            #expect(ns_getxattr(other.s, f, "user.a", nil, 0) == -61)
+            let m = UInt32(S_IFREG) | UInt32(0o600 + i % 64)
+            #expect(ns_chmod(who.s, f, m & 0o7777) == 0)
+            #expect(ns_chown(who.s, f, UInt32(i), 7) == 0)
+            #expect(ns_setxattr(who.s, f, "user.a", v, v.count, 0) == 0)
+            for s in [a, b] {
+                #expect(s.attr(f).1.mode == m)
+                #expect(s.attr(f).1.uid == UInt32(i))
+                #expect(ns_getxattr(s.s, f, "user.a", nil, 0) == 1)
+            }
+            #expect(ns_removexattr(who.s, f, "user.a") == 0)
+            #expect(ns_getxattr(other.s, f, "user.a", nil, 0) == -61)
+        }
+        #expect(b.link(f, root, "g") == 0)
+        #expect(a.attr(f).1.nlink == 2)
+        #expect(b.unlink(root, "f") == 0)
+        #expect(a.attr(f).1.nlink == 1)
+    }
+
+    @Test func rowsKeptAreReadAgainAfterAnotherProcesssChange() throws {
+        let t = NS()
+        let (_, f) = t.file(root, "f")
+        for i in 1...8 {
+            #expect(t.attr(f).0 == 0)
+            #expect(ns_getxattr(t.s, f, "user.a", nil, 0) == -61)
+            try elsewhere(t, "BEGIN; UPDATE inode SET uid=\(i) WHERE ino=\(f); INSERT INTO xattr VALUES(\(f), CAST('user.a' AS BLOB), x'01'); COMMIT;")
+            #expect(t.attr(f).1.uid == UInt32(i))
+            #expect(ns_getxattr(t.s, f, "user.a", nil, 0) == 1)
+            // (the log emptied, begun anew by the next change)
+            try elsewhere(t, "DELETE FROM xattr; PRAGMA wal_checkpoint(\(i % 2 == 0 ? "TRUNCATE" : "RESTART"));")
+        }
+        try elsewhere(t, "BEGIN; UPDATE inode SET uid=99 WHERE ino=\(f); ROLLBACK;")
+        #expect(t.attr(f).1.uid == 8)
+    }
+
+    // what a reader sees never goes back while others write
+    @Test func rowsKeptNeverGoBack() async {
+        let a = NS()
+        let b = NS(dir: a.dir)
+        let (_, f) = a.file(root, "f")
+        await withTaskGroup(of: Void.self) { g in
+            g.addTask { for i in 1...2000 { _ = ns_chown(b.s, f, UInt32(i), 0) } }
+            for _ in 0..<3 {
+                g.addTask {
+                    var last: UInt32 = 0
+                    var back = 0
+                    while last < 2000 {
+                        let u = a.attr(f).1.uid
+                        if u < last { back += 1 }
+                        last = max(last, u)
+                    }
+                    #expect(back == 0)
+                }
+            }
+        }
+    }
+
     @Test func twoConnectionsAtOnce() async {
         let a = NS()
         let b = NS(dir: a.dir)  // the same store, its own connection (as another dockless on it)

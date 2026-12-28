@@ -1005,6 +1005,32 @@ import Testing
         #expect(b.stdout.hasSuffix(" f\n"), "\(b.stdout)")
     }
 
+    // two containers on one volume: what one has looked at already (rows and names kept in its engine), the other
+    // changes; a mode, an owner, a name and contents are seen at the next look
+    @Test func containersOnAVolumeSeeEachOthersChanges() async throws {
+        let layers = LayerTests()
+        let v = layers.upper("shared", store: true)
+        let ra = layers.upper("shared-a", store: true)
+        let rb = layers.upper("shared-b", store: true)
+        let until = "until [ -e $1 ]; do stat -c %a /v/f >/dev/null; done"
+        let look = """
+            w() { \(until); }; echo 0 >/v/f; echo >/v/n0; touch /v/ready
+            for i in 1 2 3 4 5 6 7 8; do
+              w /v/go$i; echo $(stat -c '%a %u:%g %s' /v/f) $(cat /v/f) $(ls /v | grep '^n'); touch /v/ack$i
+            done
+            """
+        let change = """
+            w() { \(until); }; w /v/ready
+            for i in 1 2 3 4 5 6 7 8; do
+              chown $i:$i /v/f; chmod 60$((i % 7)) /v/f; echo $i$i >/v/f; mv /v/n$((i - 1)) /v/n$i; touch /v/go$i; w /v/ack$i
+            done
+            """
+        async let b = layers.layered(rb, ["/bin/sh", "-c", change], options: ["-v", "\(v):/v"])
+        let a = try layers.layered(ra, ["/bin/sh", "-c", look], options: ["-v", "\(v):/v"])
+        try F.check(try await b, "changing the volume")
+        #expect(a.stdout == (1...8).map { "60\($0 % 7) \($0):\($0) 3 \($0)\($0) n\($0)\n" }.joined(), "\(a.stderr)")
+    }
+
     // a directory written through, a single file read-only, and leaving a mount by ..
     @Test func bindMounts() throws {
         let m = "\(F.data)/mount"

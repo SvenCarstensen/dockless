@@ -8,8 +8,16 @@
 
 #define NS_FORMAT "1"
 
+// An inode's row as last read (its attributes, whether it has extended ones), good while names.db has not changed:
+// row_cached
+#define ROWS 4096
+struct row { uint64_t ino; uint32_t gen; int xattrs; struct ns_attr a; };  // xattrs: 0 not known, 1 none
+#define WAL_HDR 12  // words of the WAL index's header, which is there twice
 struct nstore {
   sqlite3 *db;
+  const uint32_t *wal;        // the WAL index's header, SQLite's own mapping of it (NULL: no rows kept)
+  uint32_t seen[WAL_HDR], gen;  // the header the rows of generation gen were read under
+  struct row *rows;
   pthread_mutex_t mu;
   char dir[1024];
   sqlite3_stmt *st[32];
@@ -21,7 +29,7 @@ struct nstore {
 enum {
   Q_LOOK, Q_INO_GET, Q_INO_INS, Q_ENT_INS, Q_ENT_DEL, Q_ENT_MV, Q_NL_ADD, Q_INO_DEL, Q_X_DEL_ALL, Q_LIST, Q_ANY_CHILD,
   Q_TIMES_DIR, Q_SET_MODE, Q_SET_OWNER, Q_SET_TIMES, Q_SET_CTIME, Q_SET_FLAGS, Q_SET_PARENT, Q_X_GET, Q_X_SET, Q_X_DEL, Q_X_LIST,
-  Q_BEGIN, Q_COMMIT, Q_ROLLBACK, Q_N
+  Q_NAME, Q_TARGET, Q_X_ANY, Q_BEGIN, Q_COMMIT, Q_ROLLBACK, Q_N
 };
 static const char *QS[Q_N] = {
   [Q_LOOK] = "SELECT ino FROM dirent WHERE parent=?1 AND name=?2",
@@ -46,6 +54,9 @@ static const char *QS[Q_N] = {
   [Q_X_SET] = "INSERT OR REPLACE INTO xattr(ino, name, value) VALUES(?1,?2,?3)",
   [Q_X_DEL] = "DELETE FROM xattr WHERE ino=?1 AND name=?2",
   [Q_X_LIST] = "SELECT name FROM xattr WHERE ino=?1 ORDER BY name",
+  [Q_NAME] = "SELECT parent, name FROM dirent WHERE ino=?1 LIMIT 1",
+  [Q_TARGET] = "SELECT mode, target FROM inode WHERE ino=?1",
+  [Q_X_ANY] = "SELECT 1 FROM xattr WHERE ino=?1 LIMIT 1",
   [Q_BEGIN] = "BEGIN IMMEDIATE",
   [Q_COMMIT] = "COMMIT",
   [Q_ROLLBACK] = "ROLLBACK",
@@ -132,6 +143,14 @@ int ns_open(const char *dir, int create, nstore **out) {
   if (sqlite3_exec(s->db, "CREATE INDEX IF NOT EXISTS inode_data ON inode(data)", NULL, NULL, NULL) != SQLITE_OK) goto fail;
   for (int q = 0; q < Q_N; q++)
     if (sqlite3_prepare_v3(s->db, QS[q], -1, SQLITE_PREPARE_PERSISTENT, &s->st[q], NULL) != SQLITE_OK) goto fail;
+  // (mapped by the reads above: the file's own shared memory methods, SQLite's public interface to it)
+  sqlite3_file *file = NULL;
+  void volatile *shm = NULL;
+  if (sqlite3_file_control(s->db, "main", SQLITE_FCNTL_FILE_POINTER, &file) == SQLITE_OK && file && file->pMethods && file->pMethods->iVersion >= 2 &&
+      file->pMethods->xShmMap && file->pMethods->xShmMap(file, 0, 32768, 0, &shm) == SQLITE_OK && shm && (s->rows = calloc(ROWS, sizeof *s->rows))) {
+    s->wal = (const uint32_t *)(uintptr_t)shm;
+    s->gen = 1;
+  }
   *out = s;
   return 0;
 fail:
@@ -145,6 +164,7 @@ void ns_close(nstore *s) {
   for (int t = 1; t < NS_TREES; t++) ns_close(s->tree[t]);
   if (s->db) sqlite3_close(s->db);
   pthread_mutex_destroy(&s->mu);
+  free(s->rows);
   free(s);
 }
 
@@ -213,11 +233,41 @@ static int get_locked(nstore *s, uint64_t ino, struct ns_attr *a) {
   sqlite3_reset(x);
   return 0;
 }
+// The WAL index's header now (docs/storage.md): SQLite writes both its copies at each commit, any process's, and at
+// nothing else that changes what a read gives. 0: a commit is writing it, or not a header known here
+static int wal_now(const nstore *s, uint32_t h[WAL_HDR]) {
+  if (!s->wal) return 0;
+  for (int k = 0; k < WAL_HDR; k++) h[k] = __atomic_load_n(&s->wal[k], __ATOMIC_ACQUIRE);
+  __atomic_thread_fence(__ATOMIC_SEQ_CST);
+  for (int k = 0; k < WAL_HDR; k++) if (__atomic_load_n(&s->wal[WAL_HDR + k], __ATOMIC_ACQUIRE) != h[k]) return 0;
+  return h[0] == 3007000 && (h[3] & 0xff) == 1;  // (its version, and that it is initialized)
+}
+// inode ino's row (mu held, no transaction open): as kept, if nothing was committed since it was read, else read now, and
+// kept if nothing was meanwhile. *row: the one kept (NULL: not)
+static int row_cached(nstore *s, uint64_t ino, struct ns_attr *a, struct row **row) {
+  uint32_t h[WAL_HDR], h2[WAL_HDR];
+  struct row *e = s->rows ? &s->rows[ino & (ROWS - 1)] : NULL;
+  int known = wal_now(s, h);
+  *row = NULL;
+  if (known && memcmp(h, s->seen, sizeof h)) { memcpy(s->seen, h, sizeof h); if (!++s->gen) { s->gen = 1; memset(s->rows, 0, ROWS * sizeof *s->rows); } }
+  if (known && e->gen == s->gen && e->ino == ino) { *a = e->a; *row = e; return 0; }
+  int r = get_locked(s, ino, a);
+  if (r || !known || !wal_now(s, h2) || memcmp(h, h2, sizeof h)) return r;
+  *e = (struct row){ino, s->gen, 0, *a};
+  *row = e;
+  return 0;
+}
+// an inode's row alone: not what its host file has
+static int t_getrow(nstore *s, uint64_t ino, struct ns_attr *a) {
+  struct row *e;
+  pthread_mutex_lock(&s->mu);
+  int r = row_cached(s, ino, a, &e);
+  pthread_mutex_unlock(&s->mu);
+  return r;
+}
 // an inode's attributes; a regular file's size, mtime and atime are its host file's (and ctime the later)
 static int t_getattr(nstore *s, uint64_t ino, struct ns_attr *a) {
-  pthread_mutex_lock(&s->mu);
-  int r = get_locked(s, ino, a);
-  pthread_mutex_unlock(&s->mu);
+  int r = t_getrow(s, ino, a);
   if (r || !S_ISREG(a->mode) || !a->data) return r;
   char h[1200];
   struct stat st;
@@ -245,20 +295,18 @@ static int t_getattr(nstore *s, uint64_t ino, struct ns_attr *a) {
 }
 static int64_t t_readlink(nstore *s, uint64_t ino, char *out, size_t n) {
   pthread_mutex_lock(&s->mu);
-  sqlite3_stmt *x = NULL;
+  sqlite3_stmt *x = Q(s, Q_TARGET);
   int64_t r = -22;  // EINVAL: no symlink
-  if (sqlite3_prepare_v2(s->db, "SELECT mode, target FROM inode WHERE ino=?1", -1, &x, NULL) == SQLITE_OK) {
-    sqlite3_bind_int64(x, 1, (int64_t)ino);
-    if (sqlite3_step(x) == SQLITE_ROW) {
-      if (S_ISLNK(sqlite3_column_int(x, 0))) {
-        size_t k = (size_t)sqlite3_column_bytes(x, 1);
-        if (k > n) k = n;
-        memcpy(out, sqlite3_column_blob(x, 1), k);
-        r = (int64_t)k;
-      }
-    } else r = -2;
-  }
-  sqlite3_finalize(x);
+  sqlite3_bind_int64(x, 1, (int64_t)ino);
+  if (sqlite3_step(x) == SQLITE_ROW) {
+    if (S_ISLNK(sqlite3_column_int(x, 0))) {
+      size_t k = (size_t)sqlite3_column_bytes(x, 1);
+      if (k > n) k = n;
+      memcpy(out, sqlite3_column_blob(x, 1), k);
+      r = (int64_t)k;
+    }
+  } else r = -2;
+  sqlite3_reset(x);
   pthread_mutex_unlock(&s->mu);
   return r;
 }
@@ -622,10 +670,9 @@ static int t_path(nstore *s, uint64_t ino, char *out, size_t n) {
   int r = 0;
   pthread_mutex_lock(&s->mu);
   sqlite3_stmt *x = NULL;
-  if (sqlite3_prepare_v2(s->db, "SELECT parent, name FROM dirent WHERE ino=?1 LIMIT 1", -1, &x, NULL) != SQLITE_OK) r = -5;
   for (int k = 0; !r && ino != 1; k++) {
     if (k > 2048) { r = -40; break; }
-    sqlite3_reset(x);
+    x = Q(s, Q_NAME);
     sqlite3_bind_int64(x, 1, (int64_t)ino);
     if (sqlite3_step(x) != SQLITE_ROW) { r = -2; break; }
     size_t l = (size_t)sqlite3_column_bytes(x, 1);
@@ -635,7 +682,7 @@ static int t_path(nstore *s, uint64_t ino, char *out, size_t n) {
     buf[--at] = '/';
     ino = (uint64_t)sqlite3_column_int64(x, 0);
   }
-  sqlite3_finalize(x);
+  if (x) sqlite3_reset(x);
   pthread_mutex_unlock(&s->mu);
   if (r) return r;
   if (at == sizeof buf - 1) buf[--at] = '/';
@@ -688,6 +735,18 @@ static int64_t t_getxattr(nstore *s, uint64_t ino, const char *name, void *out, 
   size_t nl = strlen(name);
   if (!nl || nl > 255) return -34;  // ERANGE
   pthread_mutex_lock(&s->mu);
+  struct ns_attr a;
+  struct row *e;
+  int have = row_cached(s, ino, &a, &e);
+  if (!have && e && !e->xattrs) {  // (whether it has any, asked once: most have none, and each open to write asks for one)
+    uint32_t h[WAL_HDR];
+    sqlite3_stmt *any = Q(s, Q_X_ANY);
+    sqlite3_bind_int64(any, 1, (int64_t)ino);
+    int none = sqlite3_step(any) == SQLITE_DONE;
+    sqlite3_reset(any);
+    if (none && wal_now(s, h) && !memcmp(h, s->seen, sizeof h)) e->xattrs = 1;
+  }
+  if (!have && e && e->xattrs == 1) { pthread_mutex_unlock(&s->mu); return -61; }
   sqlite3_stmt *x = Q(s, Q_X_GET);
   sqlite3_bind_int64(x, 1, (int64_t)ino);
   bname(x, 2, name, nl);
@@ -880,18 +939,16 @@ static uint64_t entry_of(nstore *s, uint64_t parent, const char *name, size_t n,
 int ns_parent(nstore *s, uint64_t ino, uint64_t *dir, char *name, size_t n) {
   ROUTE(ino);
   pthread_mutex_lock(&s_->mu);
-  sqlite3_stmt *x = NULL;
-  int r = sqlite3_prepare_v2(s_->db, "SELECT parent, name FROM dirent WHERE ino=?1 LIMIT 1", -1, &x, NULL) == SQLITE_OK ? 0 : -5;
-  if (!r) {
-    sqlite3_bind_int64(x, 1, (int64_t)RAW(ino));
-    if (sqlite3_step(x) != SQLITE_ROW) r = -2;
-    else {
-      size_t l = (size_t)sqlite3_column_bytes(x, 1);
-      if (l >= n) r = -36;
-      else { memcpy(name, sqlite3_column_blob(x, 1), l); name[l] = 0; *dir = TAG((uint64_t)sqlite3_column_int64(x, 0)); }
-    }
+  sqlite3_stmt *x = Q(s_, Q_NAME);
+  int r = 0;
+  sqlite3_bind_int64(x, 1, (int64_t)RAW(ino));
+  if (sqlite3_step(x) != SQLITE_ROW) r = -2;
+  else {
+    size_t l = (size_t)sqlite3_column_bytes(x, 1);
+    if (l >= n) r = -36;
+    else { memcpy(name, sqlite3_column_blob(x, 1), l); name[l] = 0; *dir = TAG((uint64_t)sqlite3_column_int64(x, 0)); }
   }
-  sqlite3_finalize(x);
+  sqlite3_reset(x);
   pthread_mutex_unlock(&s_->mu);
   return r;
 }
@@ -904,6 +961,12 @@ int ns_lookup(nstore *s, uint64_t parent, const char *name, size_t n, uint64_t *
 int ns_getattr(nstore *s, uint64_t ino, struct ns_attr *a) {
   ROUTE(ino);
   int r = t_getattr(s_, RAW(ino), a);
+  if (!r) { a->ino = TAG(a->ino); a->parent = TAG(a->parent); }
+  return r;
+}
+int ns_getrow(nstore *s, uint64_t ino, struct ns_attr *a) {
+  ROUTE(ino);
+  int r = t_getrow(s_, RAW(ino), a);
   if (!r) { a->ino = TAG(a->ino); a->parent = TAG(a->parent); }
   return r;
 }

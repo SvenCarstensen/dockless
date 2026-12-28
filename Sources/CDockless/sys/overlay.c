@@ -379,8 +379,7 @@ int ov_ns_make(const char *c, size_t n, uint32_t mode, uint32_t uid, uint32_t gi
 int ov_ns_host(const char *c, size_t n, char *hp, uint64_t *ino, struct ns_attr *a) {
   uint64_t i;
   struct ns_attr x;
-  if (!a) a = &x;
-  if (ov_ns_walk(c, n, &i) || ns_getattr(ov_ns(), i, a)) return -2;
+  if (ov_ns_walk(c, n, &i) || (a ? ns_getattr(ov_ns(), i, a) : ns_getrow(ov_ns(), i, a = &x))) return -2;
   if (ino) *ino = i;
   if (!a->data) return -95;  // (no host object: a directory, a symlink, a device)
   ns_data_path(ns_tree(ov_ns(), i), a->data, hp, 1200);

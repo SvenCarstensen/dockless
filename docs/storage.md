@@ -431,6 +431,16 @@ increments the path, permission and overlay generations in place, so running eng
 Discarding a root or mount removes its path and overlay generations and its event ring. This
 also applies to build stages and private caches.
 
+An inode's row, and that it has no extended attributes, is kept in memory too (`row_cached` in
+[store.c](../Sources/CDockless/sys/store.c)): an open asks for them several times, and a read of the
+database takes and drops a file lock each time. A kept row is good while nothing was committed since it was
+read. That is told from the header of SQLite's WAL index, which every commit of any process rewrites and
+which SQLite itself compares to see whether its page cache is still good. The engine reads it in SQLite's own
+mapping of `names.db-shm`, got through the file's methods (`SQLITE_FCNTL_FILE_POINTER`, `xShmMap`). It never
+opens that file itself, since closing a descriptor of it would drop the locks SQLite holds on it. The
+header is there twice. Two copies that differ mean a commit is being written, and the row is then read
+from the database. A regular file's size and times are its host file's, asked for each time.
+
 ### Watching (inotify)
 
 Guest directories have no host paths for FSEvents to watch. As on Linux, inotify watches
