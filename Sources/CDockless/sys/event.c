@@ -117,6 +117,18 @@ int64_t do_eventfd(unsigned init, int flags) {
   pthread_mutex_unlock(&efd_lock);
   return p[0];
 }
+// whether a write of the 8 bytes at guest address va to h, an eventfd's or a timerfd's, would wait: the counter has no
+// room for it (its host fd is a pipe's read end, which the Mac says nothing of); -1: h is neither
+int efd_write_waits(int h, uint64_t va) {
+  int i = nefd ? efd_index(h) : -1;
+  uint64_t v;
+  if (i < 0) return -1;
+  if (copy_from_guest(va, &v, sizeof v)) return 0;
+  pthread_mutex_lock(&efd_lock);
+  int r = !efds[i].timer && !efds[i].nonblock && v != ~0ull && efds[i].count > ~0ull - 1 - v;
+  pthread_mutex_unlock(&efd_lock);
+  return r;
+}
 int64_t eventfd_write(int i, const void *buf, size_t n) {
   if (n < 8) return -22;
   uint64_t v; memcpy(&v, buf, 8);
@@ -128,6 +140,7 @@ int64_t eventfd_write(int i, const void *buf, size_t n) {
     int nb = efds[i].nonblock;
     pthread_mutex_unlock(&efd_lock);
     if (nb) return -11;
+    dkl_wait_now();  // (another writer took the room efd_write_waits saw)
     struct timespec ms = {0, 1000000};
     if (nanosleep(&ms, NULL) < 0 && errno == EINTR) return -4;  // (a signal the VM sends to end the wait)
     pthread_mutex_lock(&efd_lock);

@@ -143,6 +143,8 @@ void park_keep(vtask_t *t) {
   if (!keep) park(t);
 }
 void vcpu_yield(vtask_t *t) { if (t && t->has_vcpu && __atomic_load_n(&vcpu_demand, __ATOMIC_ACQUIRE)) park(t); }
+// a host call of the calling task's is to wait after all, where none was foreseen (may_wait)
+void dkl_wait_now(void) { park(self); }
 void unpark(vtask_t *t) {
   if (!t || t->has_vcpu) return;
   uint64_t t0 = vm_stats ? now_ns() : 0;

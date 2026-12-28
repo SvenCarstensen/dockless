@@ -487,7 +487,11 @@ static int always_restarted(int nr, const uint64_t *a) {
 static int may_wait(int nr, const uint64_t *a, const sys_args_t *args) {
   switch (nr) {
     case 63: case 65: case 207: case 212: case 243: case 202: case 242: return fd_waits((int)a[0], POLLIN);  // reads, accept
-    case 64: case 66: case 206: case 211: case 269: return fd_waits((int)a[0], POLLOUT);                    // writes
+    case 64: {  // write
+      int e = efd_write_waits((int)a[0], a[1]);
+      return e >= 0 ? e : fd_waits((int)a[0], POLLOUT);
+    }
+    case 66: case 206: case 211: case 269: return fd_waits((int)a[0], POLLOUT);                             // the other writes
     case 73: return sys_poll_timed != 2 || sys_poll_ts[0] || sys_poll_ts[1];                               // ppoll with a timeout (read)
     case 22: return (int)a[3] != 0;                                                                        // epoll_pwait
     case 441: return !a[3] || args->times[0] || args->times[1];                                             // epoll_pwait2
@@ -627,7 +631,7 @@ int64_t vm_fdcall(vtask_t *t, int nr, int fd, uint64_t a1, uint64_t a2, uint64_t
     c.io = &io; c.args = &args;
     sys_dispatch_fds(&c, fdargs[nr]);
     c.io = NULL; c.args = NULL;
-    if (parked) { __atomic_store_n(&t->asleep, 0, __ATOMIC_RELAXED); unpark(t); }
+    if (parked || !t->has_vcpu) { __atomic_store_n(&t->asleep, 0, __ATOMIC_RELAXED); unpark(t); }
     r = (int64_t)c.x[0];
     if (sys_xfsz) { pthread_mutex_lock(&proc_lock); signal_task_locked(t, 25); pthread_mutex_unlock(&proc_lock); }  // SIGXFSZ
     if (coherent && r > 0) {  // shared file mappings kept in step, as vm_syscall's writes
@@ -2095,7 +2099,7 @@ int vm_syscall(vtask_t *t) {
       c->io = NULL; c->args = NULL;
       if (has_pts) w1 = mono_ns();  // (before unpark, which may wait for a vCPU: not the call's time)
       if (nr == 73) sys_poll_timed = 0;
-      if (parked) { __atomic_store_n(&t->asleep, 0, __ATOMIC_RELAXED); unpark(t); }
+      if (parked || !t->has_vcpu) { __atomic_store_n(&t->asleep, 0, __ATOMIC_RELAXED); unpark(t); }
       if (has_pts && !interrupted && (int64_t)c->x[0] != -EINVAL && (int64_t)c->x[0] != -EFAULT) timeout_left(m, saved[2], pts, w1 - w0, (int64_t)c->x[0] == 0, 0);
       r = (int64_t)c->x[0];
       if (sys_xfsz) { pthread_mutex_lock(&proc_lock); signal_task_locked(t, 25); pthread_mutex_unlock(&proc_lock); }  // SIGXFSZ

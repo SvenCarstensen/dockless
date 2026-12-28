@@ -36,6 +36,7 @@ extern __thread uint64_t sys_fsize;  // the current process's RLIMIT_FSIZE (soft
 extern __thread int sys_xfsz;        // a call went past it: SIGXFSZ for the thread
 extern __thread int sys_nofollow;    // fchmodat2's AT_SYMLINK_NOFOLLOW, for its fchmodat
 void efd_signal(int h);              // an eventfd's counter up by one (sys/event.c)
+int efd_write_waits(int h, uint64_t va);  // whether a write to one would wait; -1: h is none
 int efd_is(int h);                   // whether h is an eventfd's (not a timerfd's)
 extern __thread const char *dkl_gcwd;  // the same, its guest path
 extern __thread const char *dkl_groot;  // its root when it has one of its own (chroot; a guest path), else "" or NULL (sys/chroot.c)
@@ -94,6 +95,7 @@ int sys_prepare_args(sys_args_t *args, int nr, const uint64_t *x);
 extern __thread struct pollfd *sys_pollfds;  // vm/: a ppoll's host copy
 
 int64_t vfd_left(int h, int64_t at);  // an image's file: what is left of it past at (-1: its position); -1 not one
+void dkl_wait_now(void);                     // vm/task.c: a host call not foreseen to wait does: the vCPU given up
 extern __thread int sys_poll_now;            // vm/: ppoll and epoll_pwait look without waiting (a signal pending)
 extern __thread int sys_poll_timed;          // vm/: ppoll's timeout read already: 1 none, 2 sys_poll_ts (0: not read)
 extern __thread int64_t sys_poll_ts[2];
