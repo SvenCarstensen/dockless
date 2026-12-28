@@ -96,6 +96,7 @@ extern __thread struct pollfd *sys_pollfds;  // vm/: a ppoll's host copy
 
 int64_t vfd_left(int h, int64_t at);  // an image's file: what is left of it past at (-1: its position); -1 not one
 void dkl_wait_now(void);                     // vm/task.c: a host call not foreseen to wait does: the vCPU given up
+int dkl_wait_on(void);                       // vm/task.c: a host wait ended with EINTR only for the task's vCPU: wait on
 extern __thread int sys_poll_now;            // vm/: ppoll and epoll_pwait look without waiting (a signal pending)
 extern __thread int sys_poll_timed;          // vm/: ppoll's timeout read already: 1 none, 2 sys_poll_ts (0: not read)
 extern __thread int64_t sys_poll_ts[2];

@@ -18,8 +18,30 @@ file mapping for reads and execution. Failure leaves the file on the ordinary re
 Each task has a host thread. It acquires a slot, calls `vcpu_create` with its address space
 and memory order, restores registers, then publishes `has_vcpu`. Only that thread runs the
 vCPU, accesses its registers, changes its settings or calls `vcpu_destroy`. Parking saves the
-registers and releases the vCPU and slot. Unparking creates a fresh vCPU. Some waits keep
-the slot while enough are free. A task can therefore finish a syscall on a different vCPU.
+registers and releases the vCPU and slot. Unparking creates a fresh vCPU. A task can therefore
+finish a syscall on a different vCPU.
+
+### Waiting with a vCPU
+
+There are 60 slots (a VM has at most 64 vCPUs) and any number of tasks. Making and dropping a vCPU
+under Hypervisor.framework takes longer than the rest of a thread handoff, and the hypervisor
+makes them one at a time, so a task gives its own up only when another needs it. `park_keep` marks
+the task as waiting with its vCPU, without a lock while enough slots are free (`VCPU_RESERVE`).
+Below that, the task that has waited longest, for a millisecond at least, is asked for its vCPU. When
+every other wait is shorter, the task about to wait parks. The translator's vCPU is cheap to make, so
+one is asked for only when no slot is free.
+
+Asking sets `vcpu_wait` to `VW_ASKED` and sends the host thread a SIGEMT, which ends its condition
+variable's wait (spuriously) or its host call (`EINTR`). The task then calls `vcpu_yield`, which parks
+it, and waits on. The signal is lost if it comes between the task's last look at `vcpu_wait` and its
+host call, so an ask with no answer is repeated by the next task that is short of a vCPU, a millisecond
+later at the earliest. Tasks with no vCPU queue for a slot. One given up is handed to the first in the
+queue, and a task whose wait ends by itself after it was asked still gives its vCPU to the queue.
+
+Futexes, wait4, System V IPC and AIO wait in dockless's own loops. Of the host waits, those that have
+done nothing when `EINTR` ends them go on (`dkl_wait_on`): epoll, poll and select and the sleeps, for the
+rest of their time, and `read`, `readv`, `recvfrom`, `recvmsg` and `accept`. Other calls that may wait
+park first. A write to an eventfd waits only when its counter has no room.
 
 * `vcpu_get_regs` and `vcpu_set_regs` transfer X0–X30, SP_EL0, PC, PSTATE including NZCV,
   TPIDR_EL0, TPIDRRO_EL0, FPCR, FPSR and Q0–Q31. Fork copies this state. Exec installs a

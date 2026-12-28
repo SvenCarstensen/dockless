@@ -128,7 +128,11 @@ __thread int64_t sys_poll_ts[2];
 // waited for a day at most at a time, so one longer than the host's int of milliseconds holds (some 24.9
 // days, up to a timespec's) still ends when it should; its milliseconds rounded up, as Linux rounds a sleep
 static int sys_poll_until(struct pollfd *pf, unsigned int n, const int64_t *ts) {
-  if (!ts) return poll(pf, n, -1);
+  if (!ts) {
+    int r;
+    while ((r = poll(pf, n, -1)) < 0 && errno == EINTR && dkl_wait_on()) {}
+    return r;
+  }
   struct timespec now;
   clock_gettime(CLOCK_MONOTONIC, &now);
   int64_t end_s = ts[0] > INT64_MAX - now.tv_sec - 1 ? INT64_MAX - 1 : now.tv_sec + ts[0], end_n = now.tv_nsec + ts[1];
@@ -153,12 +157,14 @@ static int sys_poll_until(struct pollfd *pf, unsigned int n, const int64_t *ts) 
         for (unsigned k = 0; r >= 0 && k < n; k++) pf[k].revents = q[k].revents;
         if (r > 0 && q[n].revents) r--;
         if (q != few) free(q);
+        if (r < 0 && e == EINTR && dkl_wait_on()) continue;
         errno = e;
         return r;
       }
       exact_timer_disarm(kq);
     }
     int r = poll(pf, n, ms);
+    if (r < 0 && errno == EINTR && dkl_wait_on()) continue;
     if (r != 0 || whole) return r;
   }
 }
@@ -216,6 +222,11 @@ static int poll_each(struct pollfd *pf, unsigned int n, int now, const int64_t *
 // an eventfd is writable while its counter has room (Linux's eventfd_poll), which its pipe cannot say: its
 // POLLOUT answered here, and no wait when one has it; a timerfd never is
 int sys_poll_each(struct pollfd *pf, unsigned int n, int now, const int64_t *to) {
+  if (!n && !now) {  // (select as a sleep: ended by a signal, as ppoll's below)
+    struct pollfd w = {never_ready(), POLLIN, 0};
+    if (w.fd < 0) { errno = ENOMEM; return -1; }
+    return sys_poll_until(&w, 1, to) < 0 ? -1 : 0;
+  }
   if (!nefd) return poll_each(pf, n, now, to);
   enum { MAXW = 64 };
   int wk[MAXW], nw = 0, ready = 0;
@@ -1679,7 +1690,7 @@ void sys_dispatch(ctx_t *c) {
         if (ts.tv_sec < 0) { r = 0; break; }
         out = 0;  // TIMER_ABSTIME gives no remainder
       }
-      r = precise_sleep(&ts, &rem);
+      while ((r = precise_sleep(&ts, &rem)) == -4 && dkl_wait_on()) ts = rem;
       if (r == -4 && out && copy_to_guest(out, &rem, sizeof rem)) r = -14;
       break;
     }

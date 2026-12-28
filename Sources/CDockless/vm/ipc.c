@@ -121,7 +121,7 @@ void ipc_wake(void) {
 static int ipc_sleep(waiter_t *w, const struct timespec *dl) {
   if (self && (self->dead || deliverable(self))) return -EINTR;
   if (sleep_wait(&w->cond, &ipc_lock, dl) == ETIMEDOUT) return -ETIMEDOUT;
-  if (self && self->has_vcpu && __atomic_load_n(&vcpu_demand, __ATOMIC_ACQUIRE)) {  // another task needs it
+  if (vcpu_wanted(self)) {  // another task needs its vCPU
     pthread_mutex_unlock(&ipc_lock); vcpu_yield(self); pthread_mutex_lock(&ipc_lock);
   }
   return self && (self->dead || deliverable(self)) ? -EINTR : 0;

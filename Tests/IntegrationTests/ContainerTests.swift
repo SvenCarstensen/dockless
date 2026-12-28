@@ -1661,6 +1661,12 @@ import Testing
         #expect(r.status == 0)
     }
 
+    // more threads than vCPUs, waiting in every way that keeps one: each wait goes on over its vCPU being taken
+    @Test func waitsOutlastTheirVCPUs() throws {
+        let r = try F.dockless(["/tmp/dockless-tests/keepvcpu"], timeout: 120)
+        #expect(r.status == 0 && F.words(r.stdout) == "waits done writes done signals done ok", "\(r.stdout) \(r.stderr)")
+    }
+
     // -t: the terminal is the container's, with job control, its name, its size and its signals
     @Test func interactiveShell() throws {
         let r = try F.docklessTerminal(
@@ -2072,6 +2078,7 @@ import Testing
         let want = """
             writable 11 full 0 over EAGAIN short EINVAL ones EINVAL
             flags 2 4002 4002 read EAGAIN
+            edges 3 none 0 blocked write 8 after 1 left 18446744073709551614
 
             """
         #expect(r.status == 0 && r.stdout == want, "\(r.stdout) \(r.stderr)")

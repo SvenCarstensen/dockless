@@ -107,7 +107,7 @@ static int64_t futex_wait(mm_t *m, uint64_t va, uint32_t val, const int64_t *ts,
   while (!w.woken && !(self && (self->dead || deliverable(self)))) {
     if (w.b != b) { pthread_mutex_unlock(&fq[b].lock); b = fwaiter_lock(&w); continue; }  // requeued: its new bucket's lock
     if (sleep_wait(&w.cond, &fq[b].lock, ts ? &dl : NULL) == ETIMEDOUT) { r = -110; break; }
-    if (self && self->has_vcpu && __atomic_load_n(&vcpu_demand, __ATOMIC_ACQUIRE)) {  // another task needs it
+    if (vcpu_wanted(self)) {  // another task needs its vCPU
       pthread_mutex_unlock(&fq[b].lock); vcpu_yield(self); b = fwaiter_lock(&w);
     }
   }
@@ -275,7 +275,7 @@ static int pi_sleep(piw_t *w, const struct timespec *dl) {
   int r = 0;
   while (!w->got && !(self && (self->dead || deliverable(self)))) {
     if (sleep_wait(&w->cond, &pi_lock, dl) == ETIMEDOUT) { r = -L_ETIMEDOUT; break; }
-    if (self && self->has_vcpu && __atomic_load_n(&vcpu_demand, __ATOMIC_ACQUIRE)) {  // another task needs it
+    if (vcpu_wanted(self)) {  // another task needs its vCPU
       pthread_mutex_unlock(&pi_lock); vcpu_yield(self); pthread_mutex_lock(&pi_lock);
     }
   }
@@ -642,8 +642,10 @@ int64_t do_futex_waitv(vtask_t *t, uint64_t va, unsigned nr, unsigned flags, uin
     struct timespec dl;
     if (tsva) deadline(ts, clock == 0 ? 1 : 2, &dl);
     pthread_mutex_lock(&fgroup_mu);
-    while (!g.woken && !(self->dead || deliverable(self)))
+    while (!g.woken && !(self->dead || deliverable(self))) {
       if (sleep_wait(&g.cond, &fgroup_mu, tsva ? &dl : NULL) == ETIMEDOUT) { r = -110; break; }
+      if (vcpu_wanted(self)) { pthread_mutex_unlock(&fgroup_mu); vcpu_yield(self); pthread_mutex_lock(&fgroup_mu); }
+    }
     pthread_mutex_unlock(&fgroup_mu);
   }
   for (unsigned i = 0; i < queued; i++) {

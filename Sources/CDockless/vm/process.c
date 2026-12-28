@@ -645,7 +645,7 @@ static int64_t do_wait(vtask_t *t, int kind, int id, int *status, uint64_t cpu[2
     // about to wait: park once (the task may keep its vCPU, so has_vcpu says nothing), then look again
     if (!parked) { pthread_mutex_unlock(&proc_lock); park_keep(t); parked = 1; pthread_mutex_lock(&proc_lock); continue; }
     sleep_wait(&proc_cond, &proc_lock, NULL);
-    if (t->has_vcpu && __atomic_load_n(&vcpu_demand, __ATOMIC_ACQUIRE)) { pthread_mutex_unlock(&proc_lock); vcpu_yield(t); pthread_mutex_lock(&proc_lock); }
+    if (vcpu_wanted(t)) { pthread_mutex_unlock(&proc_lock); vcpu_yield(t); pthread_mutex_lock(&proc_lock); }
   }
 }
 

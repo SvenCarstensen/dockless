@@ -84,29 +84,66 @@ static void vm_init(void) {
   sigaction(SIGEMT, &k, NULL);
 }
 
-// A VM has at most 64 vCPUs, and one runs only on the thread that made it, so a task gives its vCPU
-// back while it waits (park) and makes a new one when it carries on (unpark): ~16 us each way.
-static int vcpu_free = VCPU_SLOTS;
+// A VM has at most 64 vCPUs, and one runs only on the thread that made it. Making one takes ~16 us and as long to
+// drop, most of a thread handoff, and the hypervisor makes them one at a time: so a task keeps its vCPU while it
+// waits (park_keep). Once few are free, the task that has waited longest is asked for its own: vcpu_wait set, and a
+// signal that ends its host wait for it to look (vcpu_yield). The tasks that hand work to each other all the time keep
+// theirs so, whatever number of others sleep. A wait takes no lock while enough are free.
+static vtask_t *vcpu_of[VCPU_SLOTS];  // who has each (vcpu_lock)
+static _Atomic int vcpu_free = VCPU_SLOTS, vcpu_asked, vcpu_wanting;  // asked: for and not given yet; wanting: tasks waiting for one
 static pthread_mutex_t vcpu_lock = PTHREAD_MUTEX_INITIALIZER;
-static pthread_cond_t vcpu_cond = PTHREAD_COND_INITIALIZER;
+static struct want { struct want *next; pthread_cond_t cond; int got; } *want_head, **want_tail = &want_head;  // those waiting, in turn
+enum { IDLE_LONG = 1000000, ASK_AGAIN = 1000000 };  // ns: a wait long enough to be asked, one asked long ago
 
-int vcpu_demand = 0;  // a task waits for a vCPU: tasks waiting with one (park_keep) are to give theirs up
+// as many free as aimed at, those on their way counted
+static int vcpu_plenty(void) { return vcpu_free + vcpu_asked - vcpu_wanting >= VCPU_RESERVE; }
+// (vcpu_lock held) one waiting task asked for its vCPU: the longest waiting, if for some time (any: however short).
+// One asked that has not answered is asked again: its signal came between its last look and its host call. 0: none
+static int vcpu_reclaim(int any) {
+  // (the translator's costs less to make than to ask for: only when none is free. One asked is asked again all the same)
+  if (vcpu_translate && !any && !vcpu_asked) return 0;
+  uint64_t now = now_ns(), since = any ? UINT64_MAX : vcpu_translate ? 0 : now - IDLE_LONG;
+  vtask_t *o = NULL;
+  for (int k = 0; k < VCPU_SLOTS; k++) {
+    vtask_t *t = vcpu_of[k];
+    int w = t ? __atomic_load_n(&t->vcpu_wait, __ATOMIC_ACQUIRE) : 0;
+    if (w == VW_ASKED && now - t->asked_at > ASK_AGAIN) { t->asked_at = now; pthread_kill(t->host, SIGEMT); }
+    uint64_t at = w == VW_IDLE ? __atomic_load_n(&t->idle_since, __ATOMIC_RELAXED) : UINT64_MAX;
+    if (at < since) { since = at; o = t; }
+  }
+  int idle = VW_IDLE;
+  if (!o) return 0;
+  o->asked_at = now;
+  vcpu_asked++;  // (before the task can answer)
+  if (!__atomic_compare_exchange_n(&o->vcpu_wait, &idle, VW_ASKED, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) { vcpu_asked--; return 0; }  // (its wait over just now)
+  pthread_kill(o->host, SIGEMT);  // (its thread is there: it has a slot, given up under the lock)
+  return 1;
+}
+// the wait over: asked for its vCPU meanwhile?
+static int wait_over(vtask_t *t) {
+  int asked = __atomic_exchange_n(&t->vcpu_wait, VW_NOT, __ATOMIC_ACQ_REL) == VW_ASKED;
+  if (asked) vcpu_asked--;
+  return asked;
+}
 static void vcpu_take(vtask_t *t, const regs_t *r) {
   pthread_mutex_lock(&vcpu_lock);
-  while (!vcpu_free) {
-    // none free: wake the futex and wait4 sleepers that kept theirs, so they let them go, and look again
-    // every 10 ms (one may have been about to keep its vCPU just as this asked)
-    __atomic_store_n(&vcpu_demand, 1, __ATOMIC_RELEASE);
-    pthread_mutex_unlock(&vcpu_lock);
-    wake_waiters();
-    pthread_mutex_lock(&vcpu_lock);
-    struct timespec dl;
-    clock_gettime(CLOCK_REALTIME, &dl);
-    dl.tv_nsec += 10000000; if (dl.tv_nsec >= 1000000000) { dl.tv_sec++; dl.tv_nsec -= 1000000000; }
-    if (!vcpu_free) pthread_cond_timedwait(&vcpu_cond, &vcpu_lock, &dl);
+  if (vcpu_free && !want_head) vcpu_free--;
+  else {  // none free: a waiting task's, and looked for again each millisecond (every one may be running)
+    struct want w = {NULL, PTHREAD_COND_INITIALIZER, 0};
+    *want_tail = &w;
+    want_tail = &w.next;
+    vcpu_wanting++;
+    while (!w.got) {
+      vcpu_reclaim(vcpu_asked < vcpu_wanting);
+      struct timespec ms = {0, 1000000};
+      pthread_cond_timedwait_relative_np(&w.cond, &vcpu_lock, &ms);
+    }
+    pthread_cond_destroy(&w.cond);
   }
-  vcpu_free--;
-  if (vcpu_free > 0) __atomic_store_n(&vcpu_demand, 0, __ATOMIC_RELEASE);
+  int k = 0;
+  while (vcpu_of[k]) k++;
+  vcpu_of[t->vcpu_slot = k] = t;
+  if (!vcpu_plenty()) vcpu_reclaim(0);
   pthread_mutex_unlock(&vcpu_lock);
   vcpu_create(&t->vcpu, t->mm, t->tso);
   vcpu_set_regs(&t->vcpu, r);
@@ -117,14 +154,18 @@ static void vcpu_give(vtask_t *t) {
   t->has_vcpu = 0;
   vcpu_destroy(&t->vcpu);
   pthread_mutex_lock(&vcpu_lock);
-  vcpu_free++;
-  pthread_cond_signal(&vcpu_cond);
+  wait_over(t);
+  vcpu_of[t->vcpu_slot] = NULL;
+  struct want *w = want_head;
+  if (w) {  // handed to the first in turn
+    if (!(want_head = w->next)) want_tail = &want_head;
+    vcpu_wanting--;
+    w->got = 1;
+    pthread_cond_signal(&w->cond);
+  } else vcpu_free++;
   pthread_mutex_unlock(&vcpu_lock);
 }
-// about to wait: keep the EL0 state (the call's result goes in x0 afterwards) and let the vCPU go. While
-// plenty are free the task keeps it instead: making a new one is ~16 us each way, which was most of a
-// thread handoff (a condition variable round trip). The reserve keeps vCPUs cycling, since only
-// tasks that run give theirs back below it, so a new task always gets one in the end.
+// about to wait: keep the EL0 state (the call's result goes in x0 afterwards) and let the vCPU go
 void park(vtask_t *t) {
   if (!t || !t->has_vcpu || !t->vcpu.state) return;
   uint64_t t0 = vm_stats ? now_ns() : 0;
@@ -133,20 +174,37 @@ void park(vtask_t *t) {
   vcpu_give(t);
   ST_ADD(st_npark, 1); ST_ADD(st_park, now_ns() - t0);
 }
-// for waits dockless's own loops run (futexes, wait4): the vCPU stays while plenty are free and no task is
-// short of one; those loops give it up when vcpu_demand says so (vcpu_yield)
+// about to wait in a loop that calls vcpu_yield whenever its host wait ends: the vCPU stays until it is asked for.
+// None is kept while few are free and every other wait is a short one too: those that run need them more
 void park_keep(vtask_t *t) {
   if (!t || !t->has_vcpu || !t->vcpu.state) return;
-  pthread_mutex_lock(&vcpu_lock);
-  int keep = vcpu_free > VCPU_RESERVE && !__atomic_load_n(&vcpu_demand, __ATOMIC_ACQUIRE);
-  pthread_mutex_unlock(&vcpu_lock);
-  if (!keep) park(t);
+  int keep = vcpu_plenty();
+  if (!keep) {
+    pthread_mutex_lock(&vcpu_lock);
+    keep = vcpu_plenty() || vcpu_reclaim(0);
+    pthread_mutex_unlock(&vcpu_lock);
+  }
+  if (!keep) { park(t); return; }
+  __atomic_store_n(&t->idle_since, now_ns(), __ATOMIC_RELAXED);
+  __atomic_store_n(&t->vcpu_wait, VW_IDLE, __ATOMIC_RELEASE);
 }
-void vcpu_yield(vtask_t *t) { if (t && t->has_vcpu && __atomic_load_n(&vcpu_demand, __ATOMIC_ACQUIRE)) park(t); }
+// 1: the vCPU was asked for, and is given up now
+int vcpu_yield(vtask_t *t) {
+  if (!vcpu_wanted(t)) return 0;
+  park(t);
+  return 1;
+}
+// a host call of the calling task's ended with EINTR: whether only for its vCPU (given up now), so the wait goes on
+int dkl_wait_on(void) { return vcpu_yield(self) && !self->dead && !deliverable(self); }
 // a host call of the calling task's is to wait after all, where none was foreseen (may_wait)
 void dkl_wait_now(void) { park(self); }
 void unpark(vtask_t *t) {
-  if (!t || t->has_vcpu) return;
+  if (!t) return;
+  if (t->has_vcpu) {
+    // (asked, and one that has none waits for it still: that one's turn)
+    if (!wait_over(t) || !vcpu_wanting) return;
+    park(t);
+  }
   uint64_t t0 = vm_stats ? now_ns() : 0;
   vcpu_take(t, &t->parked);
   ST_ADD(st_unpark, now_ns() - t0);

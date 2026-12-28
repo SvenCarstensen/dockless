@@ -679,7 +679,7 @@ int64_t do_epoll_wait(int ep, struct lepoll_event *out, int max, int ms) {
     uint64_t now = due ? clock_gettime_nsec_np(CLOCK_UPTIME_RAW) : 0;
     if (r || !ms || (due && now >= due)) return r;
     int left = due && due - now < 5000000 ? (int)((due - now + 999999) / 1000000) : 5;
-    if (poll(&(struct pollfd){ep, POLLIN, 0}, 1, left) < 0) return R(-1);
+    if (poll(&(struct pollfd){ep, POLLIN, 0}, 1, left) < 0 && (errno != EINTR || !dkl_wait_on())) return R(-1);
   }
 }
 static int64_t epoll_wait_own(int ep, struct lepoll_event *out, int max, int ms, struct delivered *sent) {
@@ -689,7 +689,9 @@ static int64_t epoll_wait_own(int ep, struct lepoll_event *out, int max, int ms,
   if (max > 256) max = 256;
   struct timespec ts = {ms / 1000, (ms % 1000) * 1000000L};
   uint64_t due = ms > 0 ? clock_gettime_nsec_np(CLOCK_UPTIME_RAW) + (uint64_t)ms * 1000000ull : 0;
-  int n, kq = ms > 0 ? exact_timer_arm((uint64_t)ms * 1000000ull) : -1;
+  int n, kq;
+again:
+  kq = ms > 0 ? exact_timer_arm((uint64_t)ms * 1000000ull) : -1;
   if (kq >= 0) {
     // a timeout on time (exact_timer_arm): the instance polled along with the timer's kqueue, its events
     // then taken without a wait (none, when another thread took them first: waited for again)
@@ -705,6 +707,15 @@ static int64_t epoll_wait_own(int ep, struct lepoll_event *out, int max, int ms,
     errno = e;
   } else {
     n = kevent(ep, NULL, 0, k, max, ms < 0 ? NULL : &ts);
+  }
+  if (n < 0 && errno == EINTR) {
+    if (!ms || !dkl_wait_on()) return -4;
+    if (due) {
+      uint64_t now = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+      ms = due > now ? (int)((due - now + 999999) / 1000000) : 0;
+      ts = (struct timespec){ms / 1000, (ms % 1000) * 1000000L};
+    }
+    goto again;
   }
   if (n < 0 && errno == EBADF && fcntl(ep, F_GETFD) >= 0) return -22;  // an fd, but no epoll instance
   if (n < 0) return R(-1);
@@ -754,7 +765,7 @@ static int64_t epoll_wait_own(int ep, struct lepoll_event *out, int max, int ms,
     // nothing but pipes not writable yet: waited for as if the kqueue had given nothing, a millisecond at a time
     uint64_t now = due ? clock_gettime_nsec_np(CLOCK_UPTIME_RAW) : 0;
     if (m || !nleft || !ms || now > due) break;
-    if (poll(NULL, 0, 1) < 0) return R(-1);
+    if (poll(NULL, 0, 1) < 0 && (errno != EINTR || !dkl_wait_on())) return R(-1);
     nleft = 0;
     asked = max;
     n = kevent(ep, NULL, 0, k, max, &(struct timespec){0, 0});

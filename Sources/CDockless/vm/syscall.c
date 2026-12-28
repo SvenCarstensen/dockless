@@ -655,6 +655,12 @@ static int call_traced(vtask_t *t, int sc) {
   return r;
 }
 
+// whether h is a socket whose receives and accepts end after a time (SO_RCVTIMEO)
+static int rcv_limited(int h) {
+  struct timeval tv = {0};
+  socklen_t l = sizeof tv;
+  return !getsockopt(h, SOL_SOCKET, SO_RCVTIMEO, &tv, &l) && (tv.tv_sec || tv.tv_usec);
+}
 int vm_syscall(vtask_t *t) {
   ctx_t *c = &t->ctx;
   sys_path_override = NULL;  // (openat2's, for its own open only: none left by one that stopped short of it)
@@ -1739,7 +1745,7 @@ int vm_syscall(vtask_t *t) {
       static const int64_t zero[2] = {0, 0};
       if (pend) ms = 0;
       uint64_t t0 = mono_ns();
-      if (ms) park(t);
+      if (ms) park_keep(t);
       int got = sys_poll_each(pf, n, !ms, pend ? zero : a[4] ? ts : NULL);
       int e = errno;
       pthread_mutex_lock(&proc_lock);
@@ -2042,7 +2048,11 @@ int vm_syscall(vtask_t *t) {
       if (nr == 115 && (a[1] & 1)) sys_cpu_now = cpu_clock_ns(t, (int)a[0]);  // (a CPU clock's, for the time left)
       int in_proc = nr == 56 && (int)a[0] >= 0 && proc_under_root((int)a[0]);  // openat relative to an open /proc/<pid>
       if (in_proc) proc_fresh_at((int)a[0], args.path[1], !(a[2] & 0100000));  // (its file written fresh, as a lookup by /proc's path writes it)
-      if (parked) { park(t); __atomic_store_n(&t->asleep, nr == 63 || nr == 65 || nr == 75 || nr == 76 ? 2 : 1, __ATOMIC_RELAXED); }  // (a call that may wait: S meanwhile)
+      // (a wait that can go on after an EINTR keeps its vCPU till it is asked for: nothing is done yet then)
+      // (not a receive with a time limit, which would begin again, nor recvmsg, whose msghdr would be read again)
+      int again = parked && (nr == 63 || nr == 65 || nr == 202 || nr == 242 || nr == 207) && !rcv_limited((int)a[0]);
+      int keeps = again || nr == 22 || nr == 441 || nr == 73 || nr == 101 || nr == 115;
+      if (parked) { if (keeps) park_keep(t); else park(t); __atomic_store_n(&t->asleep, nr == 63 || nr == 65 || nr == 75 || nr == 76 ? 2 : 1, __ATOMIC_RELAXED); }  // (a call that may wait: S meanwhile)
       int hfd0 = (int)a[0];  // the host fd, before the result takes x[0]
       int coherent = __atomic_load_n(&nfile_sobjs, __ATOMIC_RELAXED) != 0;
       // SEEK_DATA and SEEK_HOLE must see stores through shared mappings, including
@@ -2095,7 +2105,11 @@ int vm_syscall(vtask_t *t) {
         sys_poll_now = 0;
         if ((int64_t)c->x[0] == 0) c->x[0] = (uint64_t)-4;
       } else if (interrupted) c->x[0] = (uint64_t)-4;  // EINTR, as the host call would have returned
-      else sys_dispatch_fds(c, nr >= 0 && nr < 460 ? fdargs[nr] : 0);
+      else {
+        uint64_t x0 = c->x[0];
+        sys_dispatch_fds(c, nr >= 0 && nr < 460 ? fdargs[nr] : 0);
+        while (again && (int64_t)c->x[0] == -4 && dkl_wait_on()) { c->x[0] = x0; sys_dispatch_fds(c, fdargs[nr]); }
+      }
       c->io = NULL; c->args = NULL;
       if (has_pts) w1 = mono_ns();  // (before unpark, which may wait for a vCPU: not the call's time)
       if (nr == 73) sys_poll_timed = 0;

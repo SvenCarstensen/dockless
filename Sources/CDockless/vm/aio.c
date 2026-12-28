@@ -263,6 +263,7 @@ static int64_t io_getevents(vtask_t *t, uint64_t id, int64_t min_nr, int64_t nr,
     if (self->dead || deliverable(self)) { r = -EINTR; break; }
     if (!waiting) { waiting = 1; park_keep(self); }
     if (sleep_wait(&aio_cv, &aio_mu, dlp) == ETIMEDOUT) break;
+    if (vcpu_wanted(self)) { pthread_mutex_unlock(&aio_mu); vcpu_yield(self); pthread_mutex_lock(&aio_mu); }
   }
   if (!c && !r) r = -EINVAL;
   int64_t got = 0;

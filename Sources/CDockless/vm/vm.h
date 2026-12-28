@@ -234,8 +234,11 @@ typedef struct vtask {
   struct rtq rtq[33];  // its real-time signals' (32 to 64) further instances
   int pdeath_sig;      // PR_SET_PDEATHSIG: sent to the process when the thread that made it ends (0: none; never inherited; proc_lock)
   uint32_t pdeath_gen; // the ids' generation it was set under: one changed since (setuid and its kin) has it gone
-  _Atomic int has_vcpu;  // a vCPU is held only while the task runs guest code or a call that does not wait
+  _Atomic int has_vcpu;  // held while the task runs guest code or a call, a wait too while there are enough (park_keep)
   regs_t parked;       // the EL0 state while it is not
+  int vcpu_wait;       // (__atomic) whether it waits with its vCPU, and was asked for it: VW_ (park_keep)
+  int vcpu_slot;       // its vCPU's in vm/task.c's table
+  uint64_t idle_since, asked_at;  // since when it waits (__atomic); when it was asked (vcpu_lock)
   struct vtask *next;  // in its process
   struct dkl_caps caps;  // its capabilities (sys/identity.c), its own as Linux's (a new one its creator's)
   struct dkl_ids ids;    // its uids and gids, its own as Linux's: sys/'s while it runs (dkl_ids_cur); the first
@@ -281,7 +284,7 @@ typedef struct { uint64_t bias, entry, phdr; int phnum; } image_t;
 #define STACK_TOP 0xFFFFFFFFF000ull
 #define STACK_SIZE (8ull << 20)
 #define VCPU_SLOTS 60
-#define VCPU_RESERVE 16
+#define VCPU_RESERVE 8  // free ones aimed at: below, tasks waiting long are asked for theirs (vm/task.c)
 
 // ---- processes
 // A guest fd names a host fd; dup and fork share the host fd (a Linux open file description) with a
@@ -450,7 +453,6 @@ static inline void tlb_changed_at(mm_t *m, uint64_t va, uint64_t len) {
   self->tlb_flush = 1;
 }
 extern int vm_log;
-extern int vcpu_demand;
 extern int hrefs[HREF_MAX];
 extern uint64_t hwino[HREF_MAX];
 extern uint64_t hnino[HREF_MAX];
@@ -564,7 +566,9 @@ void park(vtask_t *t);
 void park_keep(vtask_t *t);
 void x86_start(vtask_t *t, regs_t *r, vtask_t *parent, uint64_t flags, uint64_t sp, uint64_t tls);
 void x86_stop(vtask_t *t);
-void vcpu_yield(vtask_t *t);
+enum { VW_NOT, VW_IDLE, VW_ASKED };
+static inline int vcpu_wanted(vtask_t *t) { return t && __atomic_load_n(&t->vcpu_wait, __ATOMIC_ACQUIRE) == VW_ASKED; }
+int vcpu_yield(vtask_t *t);
 void unpark(vtask_t *t);
 int64_t vm_mmap(mm_t *m, uint64_t addr, uint64_t len, int prot, int lflags, int fd, uint64_t off);
 // the ALSA card (vm/snd.c)
