@@ -130,6 +130,14 @@ socket at the same host descriptor. The engine resets the old TCP connection,
 restores socket options and an explicitly bound port, and reinstalls the
 epoll and signal-driven I/O filters.
 
+### A unix socket's peer
+
+macOS forgets a stream socket's peer once the other end closes, where Linux still answers
+`SO_PEERCRED` and `getpeername`. The [engine](../Sources/CDockless/vm/peercred.c) notes both the
+credentials and the name at the connect, the accept or the `socketpair`, under the socket itself, so a
+duplicate, a child's descriptor and one received by `SCM_RIGHTS` have them too. The notes are the
+engine's own: a socket passed to another container loses them.
+
 ### Sockets passed between processes
 
 macOS shuts down a TCP, UDP or unix socket that only an undelivered `SCM_RIGHTS` message holds

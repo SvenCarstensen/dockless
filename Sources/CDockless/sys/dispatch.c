@@ -1901,7 +1901,7 @@ void sys_dispatch(ctx_t *c) {
       if (nnl && nl_index((int)A0) >= 0) { r = socket_name(A1, A2, NULL, 0, nr == 204 ? getpid() : 0); break; }
       struct sockaddr_storage ss = {0}; socklen_t dl = sizeof ss;
       r = R(nr == 204 ? getsockname((int)A0, (void *)&ss, &dl) : getpeername((int)A0, (void *)&ss, &dl));
-      if (!r) { net_view((int)A0, &ss, nr == 204); so_addr4((int)A0, &ss, &dl); r = socket_name(A1, A2, &ss, dl, 0); } break; }
+      if (!r) { net_view((int)A0, &ss, nr == 204); so_addr4((int)A0, &ss, &dl); if (ss.ss_family == AF_UNIX && !((struct sockaddr_un *)&ss)->sun_path[0]) dl = 2; r = socket_name(A1, A2, &ss, dl, 0); } break; }  // (an unnamed one: its family alone)
     case 206: { int nli = nnl ? nl_index((int)A0) : -1; if (nli >= 0) { nl_request(nli, c->io); r = c->io->size; break; }
       { struct stat st; if (!fstat((int)A0, &st) && !S_ISSOCK(st.st_mode)) { r = -88; break; } }  // (ENOTSOCK)
       int fo; if ((r = fastopen(c, (int)A0, (int)A3, A4, A5, &fo))) break;

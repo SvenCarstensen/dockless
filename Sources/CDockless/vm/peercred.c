@@ -5,6 +5,8 @@
 // socket's, found by the socket file the connect named, whatever it is called now; an accept the
 // connecting one's, found by the PCB it is connected to). A peer outside the container is pid 0, uid and
 // gid 65534 (one Linux cannot map).
+// The peer's name too (getpeername), which Linux gives as long as this end is open, and macOS only until the
+// other is closed.
 #include "vm.h"
 #include <libproc.h>
 #include <sys/proc_info.h>
@@ -13,12 +15,16 @@
 int64_t sockaddr_l2d(const void *la, socklen_t len, struct sockaddr_storage *ss, socklen_t *dl);  // sys/socket.c
 const char *sun_host(const struct sockaddr_storage *ss);
 void sun_done(void);
+void sockaddr_d2l(struct sockaddr_storage *ss, socklen_t dl, void *la, uint32_t *llen);
 
 typedef struct { int pid; uint32_t uid, gid; } cred_t;
 static const cred_t outside = {0, 65534, 65534};
+typedef struct { uint8_t n, a[2 + 108 + 1]; } name_t;  // a unix socket's address as the guest sees it, n bytes (0: not known)
+static const name_t unnamed = {2, {1}};
 typedef struct {
   uint64_t pcb;
   cred_t own, peer;
+  name_t peer_name;     // a stream socket's
   int has_peer;
   int peer_unknown;     // a connect whose socket file was swapped meanwhile: its listener known at the accept
   int waiting;          // a connection's end not accepted yet, noted at the connect, and the listening socket's PCB
@@ -173,13 +179,40 @@ static int stream(int h) {
   return !getsockopt(h, SOL_SOCKET, SO_TYPE, &t, &l) && t == SOCK_STREAM;
 }
 
+// h's name, or its peer's, as the guest sees it now (without cred_lock: it may look the path up)
+static name_t name_of(int h, int peer) {
+  struct sockaddr_storage ss = {0};
+  socklen_t l = sizeof ss;
+  name_t n = {0};
+  if (peer ? getpeername(h, (struct sockaddr *)&ss, &l) : getsockname(h, (struct sockaddr *)&ss, &l)) return n;
+  if (l <= 2 || !((struct sockaddr_un *)&ss)->sun_path[0]) return unnamed;
+  uint32_t len = sizeof n.a;
+  sockaddr_d2l(&ss, l, n.a, &len);
+  n.n = (uint8_t)(len < sizeof n.a ? len : sizeof n.a);
+  return n;
+}
+// the name in an address a guest gave (len bytes)
+static name_t name_given(const void *addr, uint64_t len) {
+  name_t n = {0};
+  if (len <= 2 || len > 2 + 108) return n;
+  memcpy(n.a, addr, len);
+  if (n.a[2]) {  // (a path: up to its NUL, counted)
+    size_t l = strnlen((const char *)n.a + 2, len - 2);
+    len = 2 + l + (l < 108);
+  }
+  n.n = (uint8_t)len;
+  return n;
+}
+
 // a socket made (socket: its own end; socketpair: each end, the other being this process too)
 void peercred_made(int h, proc_t *p, int pair) {
   uint64_t own;
   if (unix_pcbs(h, &own, NULL)) return;
+  int named = pair && stream(h);
   pthread_mutex_lock(&cred_lock);
   cred_note *n = note_new(own, cred_of(p));
   if (n && pair) { n->peer = n->own; n->has_peer = 1; }
+  if (n && named) n->peer_name = unnamed;
   pthread_mutex_unlock(&cred_lock);
 }
 
@@ -253,10 +286,13 @@ void peercred_connecting(int h, proc_t *p, const void *addr, uint64_t len) {
 
 // connected: its peer the listening socket's process (outside the container: none of ours); and the end
 // waiting to be accepted (the PCB it is connected to) noted now, with this process as its peer, so an accept
-// after this end is closed (the host forgets the link then) still finds it
-void peercred_connected(int h, proc_t *p) {
+// after this end is closed (the host forgets the link then) still finds it. addr: the guest's address, len bytes,
+// the peer's name if that end is closed already
+void peercred_connected(int h, proc_t *p, const void *addr, uint64_t len) {
   uint64_t own, conn;
   if (unix_pcbs(h, &own, &conn) || !stream(h)) return;
+  name_t theirs = name_of(h, 1), ours = name_of(h, 0);
+  if (!theirs.n) theirs = name_given(addr, len);
   pthread_mutex_lock(&cred_lock);
   cred_note *n = note_for(own);
   if (!n) n = note_new(own, cred_of(p));
@@ -275,9 +311,10 @@ void peercred_connected(int h, proc_t *p) {
     cred_note *a = conn ? note_for(conn) : NULL;
     if (unknown && a && a->accepted) { listener = a->own; unknown = 0; }  // accepted already, on another vCPU: its listener's
     n->peer = listener; n->has_peer = 1; n->peer_unknown = unknown;
+    n->peer_name = theirs;
     cred_t mine = n->own;
     cred_note *w = conn && !(a && a->accepted) ? note_new(conn, listener) : NULL;  // (an accept that came first has it already)
-    if (w) { w->peer = mine; w->has_peer = 1; w->waiting = 1; w->lpcb = lpcb; }
+    if (w) { w->peer = mine; w->has_peer = 1; w->waiting = 1; w->lpcb = lpcb; w->peer_name = ours; }
   }
   pthread_mutex_unlock(&cred_lock);
 }
@@ -287,6 +324,7 @@ void peercred_connected(int h, proc_t *p) {
 void peercred_accepted(int listener, int h) {
   uint64_t lown, own, conn;
   if (unix_pcbs(listener, &lown, NULL) || unix_pcbs(h, &own, &conn)) return;
+  name_t name = name_of(h, 1);
   pthread_mutex_lock(&cred_lock);
   cred_note *w = note_for(own), *l = note_for(lown), *c = note_for(conn);
   if (c && c->peer_unknown && l) { c->peer = l->own; c->peer_unknown = 0; }  // its client's listener, known by PCB now
@@ -298,7 +336,7 @@ void peercred_accepted(int listener, int h) {
   }
   cred_t mine = l ? l->own : outside, theirs = c ? c->own : outside;
   cred_note *n = note_new(own, mine);
-  if (n) { n->peer = theirs; n->has_peer = 1; n->accepted = 1; }
+  if (n) { n->peer = theirs; n->has_peer = 1; n->accepted = 1; n->peer_name = name.n ? name : unnamed; }
   pthread_mutex_unlock(&cred_lock);
 }
 
@@ -361,4 +399,17 @@ int peercred_get(int h, int32_t out[3]) {
   pthread_mutex_unlock(&cred_lock);
   out[0] = c.pid; out[1] = (int32_t)c.uid; out[2] = (int32_t)c.gid;
   return 0;
+}
+
+// getpeername of a unix stream socket the host has no peer for any more: its name as noted, at most 111 bytes
+// into out, and its length; 0 for one that never had a peer
+uint32_t peercred_name(int h, uint8_t out[111]) {
+  uint64_t own;
+  if (unix_pcbs(h, &own, NULL)) return 0;
+  pthread_mutex_lock(&cred_lock);
+  cred_note *n = note_for(own);
+  uint32_t len = n ? n->peer_name.n : 0;
+  if (len) memcpy(out, n->peer_name.a, len);
+  pthread_mutex_unlock(&cred_lock);
+  return len;
 }

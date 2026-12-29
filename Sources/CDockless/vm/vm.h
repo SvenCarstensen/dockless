@@ -613,9 +613,10 @@ void peercred_bound(int h, proc_t *p, const void *addr, uint64_t len);
 void peercred_listening(int h, proc_t *p);
 void peercred_listened(int h, int ok);
 void peercred_connecting(int h, proc_t *p, const void *addr, uint64_t len);
-void peercred_connected(int h, proc_t *p);
+void peercred_connected(int h, proc_t *p, const void *addr, uint64_t len);
 void peercred_accepted(int listener, int h);
 int peercred_get(int h, int32_t out[3]);
+uint32_t peercred_name(int h, uint8_t out[111]);
 void peercred_rights(int via, const char *to, const int *h, int n, int sent);  // sockets sent in SCM_RIGHTS on via, on their way until received
 void proc_set_args_cwd(proc_t *p, const char *cwd, const char *gcwd, const char *exe, const char *given, char **av, char **ev);  // (exe relative: from gcwd, else cwd)
 int alloc_pid(void);

@@ -2102,7 +2102,12 @@ int vm_syscall(vtask_t *t) {
       dkl_open_host[0] = 0;  // (one an open did not take: not the next's)
       // SO_PEERCRED's notes: a unix socket end made, connected or listening is this process's (r and hfd0: host fds)
       if (nr == 198 && r >= 0) peercred_made((int)r, p, 0);
-      if (nr == 203 && (r == 0 || r == -115)) peercred_connected(hfd0, p);
+      if (nr == 203 && (r == 0 || r == -115)) peercred_connected(hfd0, p, args.addr, saved[2]);
+      if (nr == 205 && (r == -EINVAL || r == -107)) {  // the peer closed: the name it had, as Linux's
+        uint8_t name[111];
+        uint32_t n = peercred_name(hfd0, name), len;
+        if (n) r = user_read(m, saved[2], &len, 4) ? -EFAULT : (int32_t)len < 0 ? -EINVAL : user_write(m, saved[1], name, n < len ? n : len) || user_write(m, saved[2], &n, 4) ? -EFAULT : 0;
+      }
       if (nr == 203 && !r && saved[2] >= 2 && !*(const uint16_t *)args.addr) fasync_rearm(hfd0);
       if (nr == 200 && r == 0) peercred_bound(hfd0, p, args.addr, saved[2]);
       if ((nr == 202 || nr == 242) && r >= 0) peercred_accepted(hfd0, (int)r);

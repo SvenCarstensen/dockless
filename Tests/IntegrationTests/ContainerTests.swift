@@ -342,6 +342,14 @@ import Testing
         #expect(r.stdout == want + sent + "unconnected=0,-1,-1 tcp=0,-1,-1 pipe=ENOTSOCK short=4,1\n", "\(r.stderr)")
     }
 
+    // getpeername once the peer is closed: the name it had, as Linux gives it
+    @Test func peerNamesOutliveThePeer() throws {
+        let layers = LayerTests()
+        for r in [try F.dockless(["/tmp/dockless-tests/peername"]), try layers.layered(layers.upper("peername", store: true), ["/tmp/dockless-tests/peername"])] {
+            #expect(r.stdout == "peer names ok\n", "\(r.stderr)")
+        }
+    }
+
     // SCM_RIGHTS received with no control buffer: closed, MSG_CTRUNC set, as Linux has them (they were
     // left open, a pipe's reader never at its end, and the flag not set)
     @Test func rightsWithoutControlBuffer() throws {
