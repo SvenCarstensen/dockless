@@ -1,0 +1,20 @@
+<svg width="1024" height="1024" viewBox="0 0 1024 1024" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="ocean" x1="0.22" y1="0" x2="0.72" y2="1">
+      <stop stop-color="#4ea8ff"/><stop offset=".48" stop-color="#236af4"/><stop offset="1" stop-color="#183ac4"/>
+    </linearGradient>
+    <linearGradient id="ice" x1="0" y1="0" x2="0.9" y2="1">
+      <stop stop-color="#f8ffff"/><stop offset="1" stop-color="#a9eaff"/>
+    </linearGradient>
+    <linearGradient id="side" x1="0" y1="0" x2="0" y2="1">
+      <stop stop-color="#acebff"/><stop offset="1" stop-color="#4eb3ff"/>
+    </linearGradient>
+  </defs>
+  <rect x="83" y="93" width="858" height="858" rx="194" fill="#02194b" opacity=".14"/>
+  <rect x="84" y="82" width="856" height="856" rx="194" fill="url(#ocean)" stroke="#569aff" stroke-width="4"/>
+  <path d="M253 357 484 226 Q512 210 540 226 L771 357 Q781 364 771 370 L540 501 Q512 517 484 501 L253 370 Q243 364 253 357" fill="url(#ice)"/>
+  <path d="M238 409 Q238 398 250 405 L476 534 Q491 542 491 559 L491 806 Q491 821 477 813 L269 694 Q238 677 238 643Z" fill="#fff"/>
+  <path d="M786 409 Q786 398 774 405 L548 534 Q533 542 533 559 L533 806 Q533 821 547 813 L755 694 Q786 677 786 643Z" fill="url(#side)"/>
+  <path d="M602 597V703 M659 564V670 M716 531V637" stroke="#1b67df" stroke-width="24" stroke-linecap="round"/>
+  <path d="M306 521 L360 606 L306 629 M392 680 L435 705" stroke="#276aee" stroke-width="28" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

@@ -1,0 +1,1167 @@
+{
+  "Container": [
+    "Container",
+    "Contenedor",
+    "Conteneur"
+  ],
+  "Images": [
+    "Images",
+    "Imágenes",
+    "Images"
+  ],
+  "Volumes": [
+    "Volumes",
+    "Volúmenes",
+    "Volumes"
+  ],
+  "Netzwerke": [
+    "Networks",
+    "Redes",
+    "Réseaux"
+  ],
+  "Einstellungen": [
+    "Settings",
+    "Ajustes",
+    "Réglages"
+  ],
+  "Eine Aktion läuft bereits.": [
+    "An action is already running.",
+    "Ya se está ejecutando una acción.",
+    "Une action est déjà en cours."
+  ],
+  "Kein aktiver Dockless-Dienst": [
+    "No active Dockless service",
+    "No hay servicio Dockless activo",
+    "Aucun service Dockless actif"
+  ],
+  "Image wird geladen …": [
+    "Pulling image…",
+    "Descargando imagen…",
+    "Téléchargement de l’image…"
+  ],
+  "Container wird erstellt …": [
+    "Creating container…",
+    "Creando contenedor…",
+    "Création du conteneur…"
+  ],
+  "Container wird gestoppt …": [
+    "Stopping container…",
+    "Deteniendo contenedor…",
+    "Arrêt du conteneur…"
+  ],
+  "Aktion wird ausgeführt …": [
+    "Running action…",
+    "Ejecutando acción…",
+    "Action en cours…"
+  ],
+  "Dockless  ·  {} von {} aktiv": [
+    "Dockless  ·  {} of {} active",
+    "Dockless  ·  {} de {} activos",
+    "Dockless  ·  {} actifs sur {}"
+  ],
+  "Dockless  ·  Nicht verbunden": [
+    "Dockless  ·  Not connected",
+    "Dockless  ·  Sin conexión",
+    "Dockless  ·  Non connecté"
+  ],
+  "Container erstellt": [
+    "Container created",
+    "Contenedor creado",
+    "Conteneur créé"
+  ],
+  "Einstellung konnte nicht gespeichert werden. {e}": [
+    "Couldn't save setting. {e}",
+    "No se pudo guardar el ajuste. {e}",
+    "Impossible d'enregistrer le réglage. {e}"
+  ],
+  "Verbinde mit Dockless …": [
+    "Connecting to Dockless…",
+    "Conectando con Dockless…",
+    "Connexion à Dockless…"
+  ],
+  "Dockless Desk öffnen": [
+    "Open Dockless Desk",
+    "Abrir Dockless Desk",
+    "Ouvrir Dockless Desk"
+  ],
+  "Einstellungen …": [
+    "Settings…",
+    "Ajustes…",
+    "Réglages…"
+  ],
+  "Dockless Desk beenden": [
+    "Quit Dockless Desk",
+    "Salir de Dockless Desk",
+    "Quitter Dockless Desk"
+  ],
+  "Läuft": [
+    "Running",
+    "Activo",
+    "En cours"
+  ],
+  "Pausiert": [
+    "Paused",
+    "En pausa",
+    "En pause"
+  ],
+  "Neustart": [
+    "Restarting",
+    "Reiniciando",
+    "Redémarrage"
+  ],
+  "Erstellt": [
+    "Created",
+    "Creado",
+    "Créé"
+  ],
+  "Gestoppt": [
+    "Stopped",
+    "Detenido",
+    "Arrêté"
+  ],
+  "Dockless ist nicht erreichbar": [
+    "Dockless is unreachable",
+    "Dockless no está disponible",
+    "Dockless est inaccessible"
+  ],
+  "Erneut versuchen": [
+    "Try Again",
+    "Reintentar",
+    "Réessayer"
+  ],
+  "Lokale Ressourcen werden geladen.": [
+    "Loading local resources.",
+    "Cargando recursos locales.",
+    "Chargement des ressources locales."
+  ],
+  "Schließen": [
+    "Close",
+    "Cerrar",
+    "Fermer"
+  ],
+  "VERWALTUNG": [
+    "MANAGEMENT",
+    "GESTIÓN",
+    "GESTION"
+  ],
+  "Nicht verbunden": [
+    "Not connected",
+    "Sin conexión",
+    "Non connecté"
+  ],
+  "Verbunden": [
+    "Connected",
+    "Conectado",
+    "Connecté"
+  ],
+  "Verbinde …": [
+    "Connecting…",
+    "Conectando…",
+    "Connexion…"
+  ],
+  "Neuer Container": [
+    "New Container",
+    "Nuevo contenedor",
+    "Nouveau conteneur"
+  ],
+  "Image laden": [
+    "Pull Image",
+    "Descargar imagen",
+    "Télécharger l’image"
+  ],
+  "Neues Volume": [
+    "New Volume",
+    "Nuevo volumen",
+    "Nouveau volume"
+  ],
+  "Neues Netzwerk": [
+    "New Network",
+    "Nueva red",
+    "Nouveau réseau"
+  ],
+  "Aktualisiere …": [
+    "Refreshing…",
+    "Actualizando…",
+    "Actualisation…"
+  ],
+  "Gerade aktualisiert": [
+    "Just updated",
+    "Actualizado ahora",
+    "Mis à jour à l'instant"
+  ],
+  "Vor {secs} s aktualisiert": [
+    "Updated {secs} s ago",
+    "Actualizado hace {secs} s",
+    "Mis à jour il y a {secs} s"
+  ],
+  "Aktualisieren  ⌘R": [
+    "Refresh  ⌘R",
+    "Actualizar  ⌘R",
+    "Actualiser  ⌘R"
+  ],
+  "Laden": [
+    "Pull",
+    "Descargar",
+    "Télécharger"
+  ],
+  "Ein Image aus einer Registry laden.": [
+    "Pull an image from a registry.",
+    "Descarga una imagen de un registro.",
+    "Téléchargez une image depuis un registre."
+  ],
+  "Erstellen": [
+    "Create",
+    "Crear",
+    "Créer"
+  ],
+  "Das Volume wird im Datenspeicher von Dockless angelegt.": [
+    "The volume is created in Dockless's data store.",
+    "El volumen se crea en el almacén de datos de Dockless.",
+    "Le volume est créé dans le magasin de données de Dockless."
+  ],
+  "Erstellt ein lokales Bridge-Netzwerk.": [
+    "Creates a local bridge network.",
+    "Crea una red bridge local.",
+    "Crée un réseau bridge local."
+  ],
+  "Aktive Container": [
+    "Active Containers",
+    "Contenedores activos",
+    "Conteneurs actifs"
+  ],
+  "CPU-Auslastung": [
+    "CPU Usage",
+    "Uso de CPU",
+    "Utilisation du CPU"
+  ],
+  "Arbeitsspeicher": [
+    "Memory",
+    "Memoria",
+    "Mémoire"
+  ],
+  "{} insgesamt": [
+    "{} total",
+    "{} en total",
+    "{} au total"
+  ],
+  "{} CPU-Kerne": [
+    "{} CPU cores",
+    "{} núcleos de CPU",
+    "{} cœurs de CPU"
+  ],
+  "von {}": [
+    "of {}",
+    "de {}",
+    "sur {}"
+  ],
+  "Suchen …": [
+    "Search…",
+    "Buscar…",
+    "Rechercher…"
+  ],
+  "Suche löschen": [
+    "Clear Search",
+    "Borrar búsqueda",
+    "Effacer la recherche"
+  ],
+  "Alle": [
+    "All",
+    "Todos",
+    "Tous"
+  ],
+  "Laufend": [
+    "Running",
+    "Activos",
+    "En cours"
+  ],
+  "Inaktiv": [
+    "Inactive",
+    "Inactivos",
+    "Inactifs"
+  ],
+  "{} Einträge": [
+    "{} entries",
+    "{} entradas",
+    "{} entrées"
+  ],
+  "Name / Image": [
+    "Name / Image",
+    "Nombre / Imagen",
+    "Nom / Image"
+  ],
+  "Status": [
+    "Status",
+    "Estado",
+    "Statut"
+  ],
+  "Ports": [
+    "Ports",
+    "Puertos",
+    "Ports"
+  ],
+  "Repository / Tag": [
+    "Repository / Tag",
+    "Repositorio / Etiqueta",
+    "Dépôt / Tag"
+  ],
+  "Image-ID": [
+    "Image ID",
+    "ID de imagen",
+    "ID d'image"
+  ],
+  "Größe": [
+    "Size",
+    "Tamaño",
+    "Taille"
+  ],
+  "Volume": [
+    "Volume",
+    "Volumen",
+    "Volume"
+  ],
+  "Treiber": [
+    "Driver",
+    "Controlador",
+    "Pilote"
+  ],
+  "Speicherort": [
+    "Location",
+    "Ubicación",
+    "Emplacement"
+  ],
+  "Netzwerk": [
+    "Network",
+    "Red",
+    "Réseau"
+  ],
+  "Bereich": [
+    "Scope",
+    "Ámbito",
+    "Portée"
+  ],
+  "Netzwerk-ID": [
+    "Network ID",
+    "ID de red",
+    "ID de réseau"
+  ],
+  "Aktionen": [
+    "Actions",
+    "Acciones",
+    "Actions"
+  ],
+  "Keine Treffer": [
+    "No Matches",
+    "Sin resultados",
+    "Aucun résultat"
+  ],
+  "Ändere den Filter oder den Suchbegriff.": [
+    "Change the filter or the search term.",
+    "Cambia el filtro o el término de búsqueda.",
+    "Modifiez le filtre ou le terme de recherche."
+  ],
+  "Noch keine Container": [
+    "No Containers Yet",
+    "Aún no hay contenedores",
+    "Aucun conteneur pour l'instant"
+  ],
+  "Erstelle einen Container aus einem Image.": [
+    "Create a container from an image.",
+    "Crea un contenedor a partir de una imagen.",
+    "Créez un conteneur à partir d’une image."
+  ],
+  "Noch keine Images": [
+    "No Images Yet",
+    "Aún no hay imágenes",
+    "Aucune image pour l'instant"
+  ],
+  "Lade dein erstes Image aus einer Registry.": [
+    "Pull your first image from a registry.",
+    "Descarga tu primera imagen de un registro.",
+    "Téléchargez votre première image depuis un registre."
+  ],
+  "Noch keine Volumes": [
+    "No Volumes Yet",
+    "Aún no hay volúmenes",
+    "Aucun volume pour l'instant"
+  ],
+  "Lege ein Volume für persistente Daten an.": [
+    "Create a volume for persistent data.",
+    "Crea un volumen para datos persistentes.",
+    "Créez un volume pour les données persistantes."
+  ],
+  "Noch keine Netzwerke": [
+    "No Networks Yet",
+    "Aún no hay redes",
+    "Aucun réseau pour l'instant"
+  ],
+  "Erstelle ein lokales Netzwerk.": [
+    "Create a local network.",
+    "Crea una red local.",
+    "Créez un réseau local."
+  ],
+  "Stoppen": [
+    "Stop",
+    "Detener",
+    "Arrêter"
+  ],
+  "Neu starten": [
+    "Restart",
+    "Reiniciar",
+    "Redémarrer"
+  ],
+  "Fortsetzen": [
+    "Resume",
+    "Reanudar",
+    "Reprendre"
+  ],
+  "Starten": [
+    "Start",
+    "Iniciar",
+    "Démarrer"
+  ],
+  "Entfernen": [
+    "Remove",
+    "Eliminar",
+    "Supprimer"
+  ],
+  "Details anzeigen": [
+    "Show Details",
+    "Mostrar detalles",
+    "Afficher les détails"
+  ],
+  "Container erstellen": [
+    "Create Container",
+    "Crear contenedor",
+    "Créer un conteneur"
+  ],
+  "Image entfernen": [
+    "Remove Image",
+    "Eliminar imagen",
+    "Supprimer l'image"
+  ],
+  "Image": [
+    "Image",
+    "Imagen",
+    "Image"
+  ],
+  "{} kopieren": [
+    "Copy {}",
+    "Copiar {}",
+    "Copier {}"
+  ],
+  "Image-Name kopiert": [
+    "Image name copied",
+    "Nombre de imagen copiado",
+    "Nom d'image copié"
+  ],
+  "Pfad kopieren": [
+    "Copy Path",
+    "Copiar ruta",
+    "Copier le chemin"
+  ],
+  "Pfad kopiert": [
+    "Path copied",
+    "Ruta copiada",
+    "Chemin copié"
+  ],
+  "Volume entfernen": [
+    "Remove Volume",
+    "Eliminar volumen",
+    "Supprimer le volume"
+  ],
+  "Netzwerk entfernen": [
+    "Remove Network",
+    "Eliminar red",
+    "Supprimer le réseau"
+  ],
+  "Lokaler Dienst": [
+    "Local Service",
+    "Servicio local",
+    "Service local"
+  ],
+  "Docker-API": [
+    "Docker API",
+    "API de Docker",
+    "API Docker"
+  ],
+  "Prozessor": [
+    "Processor",
+    "Procesador",
+    "Processeur"
+  ],
+  "Socket": [
+    "Socket",
+    "Socket",
+    "Socket"
+  ],
+  "Datenordner": [
+    "Data Folder",
+    "Carpeta de datos",
+    "Dossier de données"
+  ],
+  "Im Finder anzeigen": [
+    "Show in Finder",
+    "Mostrar en Finder",
+    "Afficher dans Finder"
+  ],
+  "Automatische Aktualisierung": [
+    "Auto-Refresh",
+    "Actualización automática",
+    "Actualisation automatique"
+  ],
+  "Manuell": [
+    "Manual",
+    "Manual",
+    "Manuel"
+  ],
+  "Alle {s} s": [
+    "Every {s} s",
+    "Cada {s} s",
+    "Toutes les {s} s"
+  ],
+  "Zurück zu den Containern": [
+    "Back to Containers",
+    "Volver a los contenedores",
+    "Retour aux conteneurs"
+  ],
+  "Pausieren": [
+    "Pause",
+    "Pausar",
+    "Pause"
+  ],
+  "Protokoll": [
+    "Log",
+    "Registro",
+    "Journal"
+  ],
+  "Ressourcen": [
+    "Resources",
+    "Recursos",
+    "Ressources"
+  ],
+  "Neu laden": [
+    "Reload",
+    "Recargar",
+    "Recharger"
+  ],
+  "Letzte 300 Zeilen": [
+    "Last 300 lines",
+    "Últimas 300 líneas",
+    "300 dernières lignes"
+  ],
+  "Lade Protokoll …": [
+    "Loading log…",
+    "Cargando registro…",
+    "Chargement du journal…"
+  ],
+  "Protokoll kopieren": [
+    "Copy Log",
+    "Copiar registro",
+    "Copier le journal"
+  ],
+  "Keine Protokolleinträge": [
+    "No log entries",
+    "Sin entradas de registro",
+    "Aucune entrée de journal"
+  ],
+  "Lade Details …": [
+    "Loading details…",
+    "Cargando detalles…",
+    "Chargement des détails…"
+  ],
+  "Limits anpassen": [
+    "Adjust Limits",
+    "Ajustar límites",
+    "Ajuster les limites"
+  ],
+  "Leere Felder bleiben unverändert. CPU 0 hebt das CPU-Limit auf. Ein RAM-Limit unter dem aktuellen Verbrauch kann den Container beenden.": [
+    "Empty fields remain unchanged. CPU 0 removes the CPU limit. A RAM limit below current usage can terminate the container.",
+    "Los campos vacíos no cambian. CPU 0 elimina el límite de CPU. Un límite de RAM inferior al uso actual puede detener el contenedor.",
+    "Les champs vides restent inchangés. CPU 0 supprime la limite CPU. Une limite RAM inférieure à l'utilisation actuelle peut arrêter le conteneur."
+  ],
+  "Ressourcenlimits": [
+    "Resource Limits",
+    "Límites de recursos",
+    "Limites de ressources"
+  ],
+  "CPU-Kerne": [
+    "CPU Cores",
+    "Núcleos de CPU",
+    "Cœurs CPU"
+  ],
+  "Unbegrenzt": [
+    "Unlimited",
+    "Ilimitado",
+    "Illimité"
+  ],
+  "Kein eigenes Limit": [
+    "No custom limit",
+    "Sin límite propio",
+    "Pas de limite propre"
+  ],
+  "RAM überschritten": [
+    "RAM exceeded",
+    "Límite de RAM superado",
+    "Limite de RAM dépassée"
+  ],
+  "Ja": [
+    "Yes",
+    "Sí",
+    "Oui"
+  ],
+  "Nein": [
+    "No",
+    "No",
+    "Non"
+  ],
+  "Aktuelle Nutzung": [
+    "Current Usage",
+    "Uso actual",
+    "Utilisation actuelle"
+  ],
+  "{}   (100 % je Kern)": [
+    "{}   (100% per core)",
+    "{}   (100 % por núcleo)",
+    "{}   (100 % par cœur)"
+  ],
+  "Datenträger": [
+    "Disk",
+    "Disco",
+    "Disque"
+  ],
+  "Prozesse": [
+    "Processes",
+    "Procesos",
+    "Processus"
+  ],
+  "Keine aktuellen Messwerte verfügbar.": [
+    "No current metrics available.",
+    "No hay métricas actuales disponibles.",
+    "Aucune mesure actuelle disponible."
+  ],
+  "Containerdetails": [
+    "Container details",
+    "Detalles del contenedor",
+    "Détails du conteneur"
+  ],
+  "Compose-Projekt": [
+    "Compose project",
+    "Proyecto Compose",
+    "Projet Compose"
+  ],
+  "Plattform": [
+    "Platform",
+    "Plataforma",
+    "Plateforme"
+  ],
+  "Letzter Start": [
+    "Last start",
+    "Último inicio",
+    "Dernier démarrage"
+  ],
+  "Neustartregel": [
+    "Restart policy",
+    "Política de reinicio",
+    "Règle de redémarrage"
+  ],
+  "Nie": [
+    "Never",
+    "Nunca",
+    "Jamais"
+  ],
+  "Immer": [
+    "Always",
+    "Siempre",
+    "Toujours"
+  ],
+  "Bei Fehler": [
+    "On failure",
+    "En caso de error",
+    "En cas d'échec"
+  ],
+  "Außer bei manuellem Stopp": [
+    "Unless stopped manually",
+    "Salvo si se detiene manualmente",
+    "Sauf arrêt manuel"
+  ],
+  "Exit-Code": [
+    "Exit code",
+    "Código de salida",
+    "Code de sortie"
+  ],
+  "Verbindungen und Speicher": [
+    "Networks and storage",
+    "Redes y almacenamiento",
+    "Réseaux et stockage"
+  ],
+  "Mounts": [
+    "Mounts",
+    "Montajes",
+    "Montages"
+  ],
+  "Alle im Volume gespeicherten Daten werden dauerhaft gelöscht.": [
+    "All data stored in the volume will be permanently deleted.",
+    "Todos los datos del volumen se eliminarán permanentemente.",
+    "Toutes les données du volume seront définitivement supprimées."
+  ],
+  "Die beschreibbare Containerschicht geht verloren. Benannte Volumes bleiben erhalten.": [
+    "The writable container layer will be lost. Named volumes are preserved.",
+    "La capa escribible del contenedor se perderá. Los volúmenes con nombre se conservan.",
+    "La couche inscriptible du conteneur sera perdue. Les volumes nommés sont conservés."
+  ],
+  "Dieser Vorgang lässt sich nicht rückgängig machen.": [
+    "This action cannot be undone.",
+    "Esta acción no se puede deshacer.",
+    "Cette action est irréversible."
+  ],
+  "{kind} entfernen?": [
+    "Remove {kind}?",
+    "¿Eliminar {kind}?",
+    "Supprimer {kind} ?"
+  ],
+  "Fehlende Images werden geladen. Freigegebene Ports sind nur auf diesem Mac erreichbar.": [
+    "Missing images will be pulled. Shared ports are only reachable on this Mac.",
+    "Las imágenes que falten se descargarán. Los puertos compartidos solo son accesibles en este Mac.",
+    "Les images manquantes seront chargées. Les ports partagés ne sont accessibles que sur ce Mac."
+  ],
+  "Unverändert": [
+    "Unchanged",
+    "Sin cambios",
+    "Inchangé"
+  ],
+  "z. B. 0,5": [
+    "e.g. 0.5",
+    "p. ej. 0,5",
+    "p. ex. 0,5"
+  ],
+  "RAM in MiB": [
+    "RAM in MiB",
+    "RAM en MiB",
+    "RAM en Mio"
+  ],
+  "z. B. 512": [
+    "e.g. 512",
+    "p. ej. 512",
+    "p. ex. 512"
+  ],
+  "Name (optional)": [
+    "Name (optional)",
+    "Nombre (opcional)",
+    "Nom (facultatif)"
+  ],
+  "Automatisch vergeben": [
+    "Assigned automatically",
+    "Asignado automáticamente",
+    "Attribué automatiquement"
+  ],
+  "Port (optional)": [
+    "Port (optional)",
+    "Puerto (opcional)",
+    "Port (facultatif)"
+  ],
+  "Name und Tag": [
+    "Name and tag",
+    "Nombre y etiqueta",
+    "Nom et étiquette"
+  ],
+  "Name": [
+    "Name",
+    "Nombre",
+    "Nom"
+  ],
+  "Abbrechen": [
+    "Cancel",
+    "Cancelar",
+    "Annuler"
+  ],
+  "Dieser Mac hat {} CPU-Kerne.": [
+    "This Mac has {} CPU cores.",
+    "Este Mac tiene {} núcleos de CPU.",
+    "Ce Mac a {} cœurs de CPU."
+  ],
+  "Für RAM 6 bis 16384 MiB eingeben oder das Feld leer lassen.": [
+    "Enter RAM from 6 to 16384 MiB or leave the field empty.",
+    "Introducir RAM de 6 a 16384 MiB o dejar el campo vacío.",
+    "Saisir une RAM de 6 à 16384 Mio ou laisser le champ vide."
+  ],
+  "Eine andere Aktion läuft noch.": [
+    "Another action is still running.",
+    "Otra acción sigue en curso.",
+    "Une autre action est en cours."
+  ],
+  "Ungültige {art}-ID: 12-64 hexadezimale Kleinbuchstaben erforderlich": [
+    "Invalid {art} ID: 12-64 lowercase hex characters required",
+    "ID de {art} no válida: se requieren de 12 a 64 caracteres hexadecimales en minúsculas",
+    "ID {art} invalide : 12 à 64 caractères hexadécimaux minuscules requis"
+  ],
+  "Integriertes Netzwerk „{n}“ ist nicht erlaubt": [
+    "Built-in network \"{n}\" is not allowed",
+    "La red integrada \"{n}\" no está permitida",
+    "Le réseau intégré « {n} » n'est pas autorisé"
+  ],
+  "Ungültige Image-ID nach „sha256:“: genau 64 hexadezimale Kleinbuchstaben erforderlich": [
+    "Invalid image ID after \"sha256:\": exactly 64 lowercase hex characters required",
+    "ID de imagen no válida tras \"sha256:\": se requieren exactamente 64 caracteres hexadecimales en minúsculas",
+    "ID d'image invalide après « sha256: » : exactement 64 caractères hexadécimaux minuscules requis"
+  ],
+  "Keine Grenzen angegeben": [
+    "No limits specified",
+    "Sin límites especificados",
+    "Aucune limite spécifiée"
+  ],
+  "Dienstinformationen sind unlesbar. {e}": [
+    "Service information is unreadable. {e}",
+    "La información del servicio es ilegible. {e}",
+    "Les informations du service sont illisibles. {e}"
+  ],
+  "Der lokale Socket gehört nicht zu Dockless.": [
+    "The local socket does not belong to Dockless.",
+    "El socket local no pertenece a Dockless.",
+    "Le socket local n'appartient pas à Dockless."
+  ],
+  "Messung abgebrochen": [
+    "Measurement cancelled",
+    "Medición cancelada",
+    "Mesure annulée"
+  ],
+  "Image geladen": [
+    "Image pulled",
+    "Imagen descargada",
+    "Image téléchargée"
+  ],
+  "Ressourcen aktualisiert": [
+    "Resources updated",
+    "Recursos actualizados",
+    "Ressources mises à jour"
+  ],
+  "Volume angelegt": [
+    "Volume created",
+    "Volumen creado",
+    "Volume créé"
+  ],
+  "Netzwerk angelegt": [
+    "Network created",
+    "Red creada",
+    "Réseau créé"
+  ],
+  "Container gestartet": [
+    "Container started",
+    "Contenedor iniciado",
+    "Conteneur démarré"
+  ],
+  "Container gestoppt": [
+    "Container stopped",
+    "Contenedor detenido",
+    "Conteneur arrêté"
+  ],
+  "Container neu gestartet": [
+    "Container restarted",
+    "Contenedor reiniciado",
+    "Conteneur redémarré"
+  ],
+  "Container pausiert": [
+    "Container paused",
+    "Contenedor pausado",
+    "Conteneur en pause"
+  ],
+  "Container fortgesetzt": [
+    "Container resumed",
+    "Contenedor reanudado",
+    "Conteneur repris"
+  ],
+  "Entfernt": [
+    "Removed",
+    "Eliminado",
+    "Supprimé"
+  ],
+  "Die HOME-Umgebungsvariable ist nicht gesetzt.": [
+    "The HOME environment variable is not set.",
+    "La variable de entorno HOME no está establecida.",
+    "La variable d'environnement HOME n'est pas définie."
+  ],
+  "Dateisystemfehler: {err}": [
+    "File system error: {err}",
+    "Error del sistema de archivos: {err}",
+    "Erreur du système de fichiers : {err}"
+  ],
+  "Die App wurde nicht unter /Applications gefunden.": [
+    "The app was not found in /Applications.",
+    "La app no se encontró en /Applications.",
+    "L'app est introuvable dans /Applications."
+  ],
+  "Es existiert bereits ein symbolischer Link an diesem Ort.": [
+    "A symbolic link already exists at this location.",
+    "Ya existe un enlace simbólico en esta ubicación.",
+    "Un lien symbolique existe déjà à cet emplacement."
+  ],
+  "Es existiert bereits eine nicht verwaltete Datei an diesem Ort.": [
+    "An unmanaged file already exists at this location.",
+    "Ya existe un archivo no gestionado en esta ubicación.",
+    "Un fichier non géré existe déjà à cet emplacement."
+  ],
+  "Die Autostart-Datei ist ein symbolischer Link und wird nicht entfernt.": [
+    "The autostart file is a symbolic link and will not be removed.",
+    "El archivo de inicio automático es un enlace simbólico y no se eliminará.",
+    "Le fichier de démarrage automatique est un lien symbolique et ne sera pas supprimé."
+  ],
+  "Die Datei wurde verändert und wird daher nicht entfernt.": [
+    "The file has been modified and will therefore not be removed.",
+    "El archivo fue modificado, por lo que no se eliminará.",
+    "Le fichier a été modifié et ne sera donc pas supprimé."
+  ],
+  "Konnte {program} nicht starten: {e}": [
+    "Could not start {program}: {e}",
+    "No se pudo iniciar {program}: {e}",
+    "Impossible de démarrer {program} : {e}"
+  ],
+  "Zeitüberschreitung nach {timeout_secs}s (Prozess beendet).": [
+    "Timed out after {timeout_secs}s (process terminated).",
+    "Tiempo de espera agotado tras {timeout_secs}s (proceso finalizado).",
+    "Délai dépassé après {timeout_secs}s (processus terminé)."
+  ],
+  "Fehler beim Warten auf {program}: {e}": [
+    "Error waiting for {program}: {e}",
+    "Error al esperar {program}: {e}",
+    "Erreur en attendant {program} : {e}"
+  ],
+  "Exit-Code {c}": [
+    "Exit code {c}",
+    "Código de salida {c}",
+    "Code de sortie {c}"
+  ],
+  "durch Signal beendet": [
+    "terminated by signal",
+    "terminado por señal",
+    "terminé par un signal"
+  ],
+  "keine Fehlerausgabe": [
+    "no error output",
+    "sin salida de error",
+    "aucune sortie d'erreur"
+  ],
+  "{program} fehlgeschlagen ({code}): {err}": [
+    "{program} failed ({code}): {err}",
+    "{program} falló ({code}): {err}",
+    "Échec de {program} ({code}) : {err}"
+  ],
+  "HOME nicht gesetzt.": [
+    "HOME not set.",
+    "HOME no definido.",
+    "HOME non défini."
+  ],
+  "Ungültige Container-ID.": [
+    "Invalid container ID.",
+    "ID de contenedor no válida.",
+    "ID de conteneur invalide."
+  ],
+  "Ungültige Daten in Zeile {}: {}": [
+    "Invalid data on line {}: {}",
+    "Datos no válidos en la línea {}: {}",
+    "Données invalides à la ligne {}: {}"
+  ],
+  "JSON-Fehler: {e}": [
+    "JSON error: {e}",
+    "Error JSON: {e}",
+    "Erreur JSON : {e}"
+  ],
+  "Erwartet ein einzelnes JSON-Objekt der Inspect-Ausgabe.": [
+    "Expected a single JSON object of the inspect output.",
+    "Se esperaba un único objeto JSON de la salida de inspect.",
+    "Un seul objet JSON de la sortie inspect était attendu."
+  ],
+  "Zeile {n}: ungültiges JSON": [
+    "Line {n}: invalid JSON",
+    "Línea {n}: JSON no válido",
+    "Ligne {n} : JSON invalide"
+  ],
+  "Zeile {n}: fehlende ID": [
+    "Line {n}: missing ID",
+    "Línea {n}: falta el ID",
+    "Ligne {n} : ID manquant"
+  ],
+  "Zeile {n}: ungültige CPU-Angabe": [
+    "Line {n}: invalid CPU value",
+    "Línea {n}: valor de CPU no válido",
+    "Ligne {n} : valeur CPU invalide"
+  ],
+  "Zeile {n}: ungültige Speicherangabe": [
+    "Line {n}: invalid memory value",
+    "Línea {n}: valor de memoria no válido",
+    "Ligne {n} : valeur de mémoire invalide"
+  ],
+  "Name darf nicht leer sein": [
+    "Name must not be empty",
+    "El nombre no debe estar vacío",
+    "Le nom ne doit pas être vide"
+  ],
+  "Name zu lang (max. 128 Zeichen)": [
+    "Name too long (max. 128 characters)",
+    "Nombre demasiado largo (máx. 128 caracteres)",
+    "Nom trop long (max. 128 caractères)"
+  ],
+  "Name muss mit Buchstabe oder Ziffer beginnen": [
+    "Name must start with a letter or digit",
+    "El nombre debe empezar por letra o dígito",
+    "Le nom doit commencer par une lettre ou un chiffre"
+  ],
+  "Ungültige Zeichen im Namen": [
+    "Invalid characters in name",
+    "Caracteres no válidos en el nombre",
+    "Caractères invalides dans le nom"
+  ],
+  "Image darf nicht leer sein": [
+    "Image must not be empty",
+    "La imagen no debe estar vacía",
+    "L'image ne doit pas être vide"
+  ],
+  "Leerzeichen im Image nicht erlaubt": [
+    "Spaces not allowed in image",
+    "Espacios no permitidos en la imagen",
+    "Espaces non autorisés dans l'image"
+  ],
+  "Digest muss mit sha256: beginnen": [
+    "Digest must start with sha256:",
+    "El digest debe empezar por sha256:",
+    "Le digest doit commencer par sha256:"
+  ],
+  "Digest muss aus 64 Hexzeichen bestehen": [
+    "Digest must consist of 64 hex characters",
+    "El digest debe tener 64 caracteres hexadecimales",
+    "Le digest doit contenir 64 caractères hexadécimaux"
+  ],
+  "Image-Name fehlt": [
+    "Image name missing",
+    "Falta el nombre de la imagen",
+    "Nom d'image manquant"
+  ],
+  "Ungültiger Image-Name": [
+    "Invalid image name",
+    "Nombre de imagen no válido",
+    "Nom d'image invalide"
+  ],
+  "Ungültiges Tag": [
+    "Invalid tag",
+    "Etiqueta no válida",
+    "Tag invalide"
+  ],
+  "CPU ungültig": [
+    "Invalid CPU",
+    "CPU no válida",
+    "CPU invalide"
+  ],
+  "CPU: max. 3 Nachkommastellen": [
+    "CPU: max. 3 decimal places",
+    "CPU: máx. 3 decimales",
+    "CPU : 3 décimales max."
+  ],
+  "CPU: 0.01-256": [
+    "CPU: 0.01-256",
+    "CPU: 0.01-256",
+    "CPU : 0.01-256"
+  ],
+  "Speicher: ganze Zahl in MiB": [
+    "Memory: integer in MiB",
+    "Memoria: número entero en MiB",
+    "Mémoire : nombre entier en MiB"
+  ],
+  "Speicher: 6-16384 MiB": [
+    "Memory: 6-16384 MiB",
+    "Memoria: 6-16384 MiB",
+    "Mémoire : 6-16384 MiB"
+  ],
+  "Portformat: HostPort:ContainerPort": [
+    "Port format: HostPort:ContainerPort",
+    "Formato de puerto: HostPort:ContainerPort",
+    "Format de port : HostPort:ContainerPort"
+  ],
+  "Ports müssen Zahlen sein": [
+    "Ports must be numbers",
+    "Los puertos deben ser números",
+    "Les ports doivent être des nombres"
+  ],
+  "Ungültiger Host-Port": [
+    "Invalid host port",
+    "Puerto del host no válido",
+    "Port hôte invalide"
+  ],
+  "Ungültiger Container-Port": [
+    "Invalid container port",
+    "Puerto del contenedor no válido",
+    "Port du conteneur invalide"
+  ],
+  "Port 0 ist nicht erlaubt": [
+    "Port 0 is not allowed",
+    "El puerto 0 no está permitido",
+    "Le port 0 n'est pas autorisé"
+  ],
+  "Apple Silicon  ·  {} Kerne": [
+    "Apple Silicon  ·  {} cores",
+    "Apple Silicon  ·  {} núcleos",
+    "Apple Silicon  ·  {} cœurs"
+  ],
+  "Prüfe den Dienst und den Datenspeicher.": [
+    "Check the service and the data store.",
+    "Comprueba el servicio y el almacén de datos.",
+    "Vérifiez le service et le stockage de données."
+  ],
+  "Bei Anmeldung im Hintergrund starten": [
+    "Start in background at login",
+    "Iniciar en segundo plano al iniciar sesión",
+    "Lancer en arrière-plan à l'ouverture de session"
+  ],
+  "Sprache": [
+    "Language",
+    "Idioma",
+    "Langue"
+  ],
+  "Kein Dockless-Socket gefunden.": [
+    "No Dockless socket found.",
+    "No se encontró ningún socket de Dockless.",
+    "Aucun socket Dockless trouvé."
+  ],
+  "Fehler beim Speichern der Sprache.": [
+    "Error saving language.",
+    "Error al guardar el idioma.",
+    "Erreur lors de l'enregistrement de la langue."
+  ],
+  "Anmeldestart aktiviert": [
+    "Start at login enabled",
+    "Inicio automático activado",
+    "Lancement automatique activé"
+  ],
+  "Anmeldestart deaktiviert": [
+    "Start at login disabled",
+    "Inicio automático desactivado",
+    "Lancement automatique désactivé"
+  ],
+  "Lokaler Docker-Client fehlt.": [
+    "Local Docker client missing.",
+    "Falta el cliente local de Docker.",
+    "Client Docker local manquant."
+  ],
+  "Übersicht": [
+    "Overview",
+    "Resumen",
+    "Vue d'ensemble"
+  ],
+  "Übernehmen": [
+    "Apply",
+    "Aplicar",
+    "Appliquer"
+  ],
+  "Container (Plural)": [
+    "Containers",
+    "Contenedores",
+    "Conteneurs"
+  ],
+  "Protokoll nicht verfügbar\n{e}": [
+    "Log unavailable\n{e}",
+    "Registro no disponible\n{e}",
+    "Journal indisponible\n{e}"
+  ],
+  "\n… (Ausgabe wegen Größenlimit gekürzt)": [
+    "\n… (output truncated due to size limit)",
+    "\n… (salida truncada por límite de tamaño)",
+    "\n… (sortie tronquée en raison de la limite de taille)"
+  ]
+}

@@ -4,6 +4,12 @@ Follow the [installation steps](../README.md#install) first. To check which engi
 Docker CLI is using, run `docker context show`. Use `docker context ls` to list your
 contexts and `docker context use NAME` to switch back to another one.
 
+## Dockless Desk
+
+[Dockless Desk](../contrib/dockless-desk/README.md) is an optional macOS menu bar
+app for managing local containers, images, volumes and networks. It talks to the
+service through the Docker CLI. Closing its window leaves the menu bar available.
+
 ## Docker plugins
 
 The Homebrew cask includes the Docker CLI and Compose. For
