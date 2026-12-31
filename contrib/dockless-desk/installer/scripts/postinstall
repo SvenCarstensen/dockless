@@ -1,0 +1,9 @@
+#!/bin/sh
+# Run user setup in the console session, with the console user's credentials.
+set -eu
+[ "${3:-/}" = / ] || exit 1
+uid=$(/usr/bin/stat -f '%u' /dev/console)
+if [ "$uid" -ge 500 ] && /bin/launchctl print "gui/$uid" >/dev/null 2>&1; then
+    /bin/launchctl asuser "$uid" /usr/bin/sudo -H -u "#$uid" /bin/sh \
+        "/Library/Application Support/Dockless/setup-user.sh" --install
+fi

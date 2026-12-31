@@ -1,0 +1,1 @@
+Installation complete. Open a new Terminal and run docker version to get started. If a different existing context is active, switch with docker context use dockless.

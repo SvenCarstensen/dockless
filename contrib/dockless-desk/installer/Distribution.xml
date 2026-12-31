@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8" standalone="no"?>
+<installer-gui-script minSpecVersion="2">
+
+    <title>Dockless</title>
+
+    <background file="Light.png" alignment="bottomleft" scaling="none" mime-type="image/png"/>
+    <background-darkAqua file="Dark.png" alignment="bottomleft" scaling="none" mime-type="image/png"/>
+
+    <domains enable_anywhere="false" enable_localSystem="true" enable_currentUserHome="false"/>
+
+    <volume-check>
+        <allowed-os-versions>
+            <os-version min="26.0"/>
+        </allowed-os-versions>
+    </volume-check>
+
+    <welcome file="welcome.txt"/>
+    <conclusion file="conclusion.txt"/>
+
+    <options customize="never" require-scripts="false" hostArchitectures="arm64"/>
+
+    <choices-outline>
+        <line choice="core"/>
+    </choices-outline>
+
+    <choice id="core" visible="false">
+        <pkg-ref id="de.dockless.desk.pkg"/>
+    </choice>
+
+    <pkg-ref id="de.dockless.desk.pkg" version="@VERSION@" auth="root">#core.pkg</pkg-ref>
+
+</installer-gui-script>

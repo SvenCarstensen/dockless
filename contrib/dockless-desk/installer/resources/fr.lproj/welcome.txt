@@ -1,0 +1,1 @@
+Bienvenue dans le programme d'installation de Dockless. Il installe Dockless Desk, le moteur Dockless ainsi que Docker CLI avec Compose et Buildx sur votre Mac à puce Apple Silicon sous macOS 26 ou ultérieur. Les mises à jour conservent vos données et réglages.

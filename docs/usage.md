@@ -24,6 +24,13 @@ printf '%s/lib/docker/cli-plugins\n' "$(brew --prefix)"
 Add the printed path to the `cliPluginsExtraDirs` array in your Docker CLI
 configuration (`~/.docker/config.json` by default). Keep any existing entries.
 
+## Building a macOS installer
+
+The [optional package builder](../contrib/dockless-desk/installer/README.md)
+combines a prebuilt Dockless Desk app, dockless, docker-init, the Docker CLI,
+Compose and Buildx into a native macOS package. It configures the service and
+Docker context in the user's GUI session and supports in-place upgrades.
+
 ## Connecting clients
 
 `dockless service install` lets launchd start the server on the first connection.

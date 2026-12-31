@@ -1,0 +1,1 @@
+Welcome to the Dockless installer. This installs Dockless Desk, the Dockless engine, and Docker CLI with Compose and Buildx on your Apple Silicon Mac running macOS 26 or later. Updating an existing installation keeps your data and settings.

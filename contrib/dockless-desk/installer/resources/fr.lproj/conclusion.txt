@@ -1,0 +1,1 @@
+Installation terminée. Ouvrez un nouveau Terminal et exécutez docker version. Si un autre contexte existant est actif, exécutez docker context use dockless.

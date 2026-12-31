@@ -1,0 +1,1 @@
+Willkommen bei der Dockless-Installation. Das Installationsprogramm richtet Dockless Desk, die Dockless Engine sowie Docker CLI mit Compose und Buildx auf deinem Apple-Silicon-Mac mit macOS 26 oder neuer ein. Bei Updates bleiben deine Daten und Einstellungen erhalten.

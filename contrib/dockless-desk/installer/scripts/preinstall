@@ -1,0 +1,25 @@
+#!/bin/sh
+# Only replace our own application and never downgrade a newer installation.
+set -eu
+[ "${3:-/}" = / ] || exit 1
+app="/Applications/Dockless Desk.app"
+prefix="/Library/Application Support/Dockless"
+[ ! -L "$app" ] && [ ! -L "$prefix" ] || exit 1
+version="@VERSION@"
+if [ -e "$app" ]; then
+    info="$app/Contents/Info.plist"
+    [ "$(/usr/bin/plutil -extract CFBundleIdentifier raw -o - "$info")" = de.dockless.desk ] || exit 1
+    previous=$(/usr/bin/plutil -extract CFBundleVersion raw -o - "$info")
+    printf '%s\n' "$previous" | /usr/bin/grep -Eq '^[0-9]+([.][0-9]+)*$' || {
+        echo "Unrecognized installed version" >&2
+        exit 1
+    }
+    /usr/bin/awk -v old="$previous" -v new="$version" 'BEGIN {
+        n=split(old,a,"[.]")
+        m=split(new,b,"[.]")
+        for (i=1; i<=n || i<=m; ++i) {
+            if (a[i]+0>b[i]+0) exit 1
+            if (a[i]+0<b[i]+0) exit 0
+        }
+    }' || { echo "Refusing downgrade from $previous to $version." >&2; exit 1; }
+fi

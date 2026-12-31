@@ -1,0 +1,1 @@
+Te damos la bienvenida al instalador de Dockless. Instala Dockless Desk, el motor Dockless y Docker CLI con Compose y Buildx en tu Mac con chip Apple Silicon y macOS 26 o posterior. Las actualizaciones conservan tus datos y ajustes.
