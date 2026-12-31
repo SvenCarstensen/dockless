@@ -726,6 +726,7 @@ void vm_mem_closed(int h);
 int vm_mem_io(vtask_t *t, int nr, const uint64_t *a, int64_t *r);
 int vm_mem_source(vtask_t *t, int fd);  // fd is one: its host file is empty, so no call moves bytes from that
 char *cgroup_text(enum cgroup_live file, size_t *len);  // vm/cgroup.c: malloced, NULL without memory (proc_lock held)
+extern dkl_resources *engine_resources;  // --resources, NULL for an engine without a monitor
 uint64_t ram_used(void);  // bytes of guest memory in use
 int64_t vm_maps_query(vtask_t *t, int fd, uint64_t addr);
 int64_t proc_maps_query(mm_t *m, mm_t *of, uint64_t addr);

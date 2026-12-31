@@ -3,6 +3,7 @@
 // (its footprint, guest memory included) are the container's, its execs' and health checks' included. Its
 // sockets' traffic the engine counts itself (CDockless/sys/netcount.c). A restart is a new engine, and
 // every number starts at 0 again, as with Docker's new cgroup and network namespace.
+import CDockless
 import Darwin
 import Foundation
 
@@ -14,6 +15,18 @@ extension API {
         var read: UInt64 = 0, written: UInt64 = 0  // the disk's bytes
     }
     struct Traffic: Equatable { var rxBytes: UInt64 = 0, rxPackets: UInt64 = 0, txBytes: UInt64 = 0, txPackets: UInt64 = 0 }
+
+    static func resourcePath(_ state: String) -> String { (state as NSString).deletingLastPathComponent + "/resources" }
+
+    // Snapshot the shared counters. A new engine gets a fresh page even on a policy restart.
+    static func throttling(_ c: Ctr, _ pid: pid_t?) -> [String: UInt64] {
+        var counters = dkl_resources()
+        if let pid, pid > 0, let data = FileManager.default.contents(atPath: resourcePath(c.statePath)), data.count == MemoryLayout<dkl_resources>.size {
+            let snapshot = data.withUnsafeBytes { $0.loadUnaligned(as: dkl_resources.self) }
+            if snapshot.pid == UInt64(pid) { counters = snapshot }
+        }
+        return ["periods": counters.periods, "throttled_periods": counters.throttled, "throttled_time": counters.nanos]
+    }
 
     static func netCounts(_ c: Ctr) -> String { "\(c.cdir)/net-counts" }
     // the counters of the engine pid added up: slots of 128 bytes, each the bytes received and sent, then the
@@ -79,6 +92,7 @@ extension API {
     static func sample(_ c: Ctr) -> [String: Any] {
         lock.lock()
         let ps = pids(c)
+        let limit = (c.hostConfig["Memory"] as? NSNumber)?.uint64Value ?? 0
         lock.unlock()
         var u = Usage()
         for p in ps {
@@ -103,11 +117,12 @@ extension API {
         var mem: UInt64 = 0
         l = MemoryLayout<UInt64>.size
         sysctlbyname("hw.memsize", &mem, &l, nil, 0)
+        if limit > 0 { mem = min(mem, limit) }
         return [
             "read": now(),
             "cpu_stats": [
                 "cpu_usage": ["total_usage": u.cpu, "usage_in_usermode": u.user, "usage_in_kernelmode": u.system], "system_cpu_usage": systemCPU(), "online_cpus": ncpu,
-                "throttling_data": ["periods": 0, "throttled_periods": 0, "throttled_time": 0],
+                "throttling_data": throttling(c, ps.first),
             ],
             "memory_stats": ["usage": u.memory, "limit": mem, "stats": [String: Any]()],
             "pids_stats": ["current": u.threads],

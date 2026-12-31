@@ -28,6 +28,15 @@ typedef struct dkl_options {
   int no_outbound;                 // --no-outbound (with net_dir and ip): no connection leaves the containers' network
 } dkl_options;
 
+// The monitor and its engine map one fresh file per run. Times are in microseconds except nanos.
+typedef struct dkl_resources {
+  uint64_t memory, quota, period;  // 0 bytes or 0 quota: unlimited
+  uint64_t periods, throttled, nanos;  // the monitor's CPU counters
+  uint64_t oom, pid;  // the engine sets oom before exiting on a guest allocation failure
+} dkl_resources;
+__attribute__((visibility("default"))) dkl_resources *dkl_resources_create(const char *path);
+__attribute__((visibility("default"))) void dkl_resources_close(dkl_resources *p);
+
 // Runs the guest program at `path` (a path inside root) as the container's first process and exits
 // with its status. Returns only on failure, with a negative Linux errno.
 __attribute__((visibility("default"))) int dkl_exec(const dkl_options *o, const char *path, char *const argv[]);
@@ -40,6 +49,7 @@ __attribute__((visibility("default"))) int dkl_exec(const dkl_options *o, const 
 // root only dockless changes; --hosts names the file of DIR that is /etc/hosts (DIR/hosts otherwise);
 // --no-outbound keeps the container from everything but the containers DIR/reach/IP lists;
 // --egress FILE lists what outside it may still reach (HOST PORT a line, egress.c), outside what the engine can write;
+// --resources FILE: the monitor's limits and counters, shared with the engine (vm/cgroup.c);
 // --net-counts FILE (made anew): what the container's sockets send and receive over eth0, for docker stats (sys/netcount.c);
 // --hostname is the name uname gives (the Mac's otherwise); --control-fd: an inherited fd a server writes
 // Linux signal numbers to, a line each, for the container's first process (with --exec, the exec's).

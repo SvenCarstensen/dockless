@@ -57,9 +57,13 @@ extension API {
     }
     // one command to a monitor, and its answer (nil: no monitor)
     @discardableResult
-    static func ask(_ socket: String, _ line: String) -> String? {
+    static func ask(_ socket: String, _ line: String, timeout: Int? = nil) -> String? {
         guard let fd = connect(socket) else { return nil }
         let c = Conn(fd)
+        if let timeout {
+            var t = timeval(tv_sec: timeout, tv_usec: 0)
+            guard setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &t, socklen_t(MemoryLayout.size(ofValue: t))) == 0 else { return nil }
+        }
         c.write(Data((line + "\n").utf8))
         return c.readLine()
     }
@@ -130,6 +134,7 @@ extension API {
         rewriteHostsAround(c, reach: false)  // (written above)
         var spec = MonitorSpec(args: l.args, env: l.env, cwd: l.cwd, log: c.log, state: c.statePath, socket: c.socket)
         let record = "\(dir)/containers/\(c.id).json"
+        spec.limits = try ResourceLimits.parse(c.hostConfig)
         spec.record = record
         spec.rootfs = c.rootfs
         spec.gpuDirectory = l.gpuDirectory

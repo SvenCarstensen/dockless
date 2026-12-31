@@ -779,13 +779,53 @@ enum Wire {
         defer { remove("unit-limits") }
         let none: [String: Any] = ["Memory": 0, "MemorySwap": -1, "PidsLimit": -1, "CpusetCpus": "", "NanoCpus": 0]
         let some: [String: Any] = ["Memory": 536_870_912, "MemorySwap": -1, "NanoCpus": 1_500_000_000, "CpusetCpus": "0-1", "PidsLimit": 100]
-        let said = ["dockless does not enforce resource limits; ignored: --memory, --cpus, --cpuset-cpus, --pids-limit"]
+        let said = ["dockless does not enforce resource limits; ignored: --cpuset-cpus, --pids-limit"]
         for (limits, want) in [(none, []), (some, said)] {
             let r = Wire.call("POST", "/containers/create?name=unit-limits", ["Image": "unit/base:1", "HostConfig": limits])
             #expect(r.status == 201 && r.json["Warnings"] as? [String] == want, "\(r.text)")
             #expect(Wire.call("POST", "/containers/unit-limits/update", limits).json["Warnings"] as? [String] == want)
             remove("unit-limits")
         }
+    }
+
+    // Bad limit inputs (too small, negative, bool/string/fraction types, conflicting modes, quota under
+    // 1000µs, bad period) reject create and update, and a rejected update leaves stored limits untouched.
+    @Test func resourceLimitInputsAreValidatedTransactionally() throws {
+        defer { remove("unit-lim") }
+        let good: [String: Any] = ["Memory": 6_291_456, "NanoCpus": 1_000_000_000]
+        #expect(Wire.call("POST", "/containers/create?name=unit-lim", ["Image": "unit/base:1", "HostConfig": good]).status == 201)
+        let bad: [[String: Any]] = [
+            ["Memory": 1_048_576], ["Memory": -1], ["Memory": true], ["Memory": "much"],  // <6MiB, negative, bool, string
+            ["NanoCpus": 1.5], ["NanoCpus": 1_000_000_000, "CpuQuota": 50_000],  // fraction, conflicting modes
+            ["CpuQuota": 999], ["CpuPeriod": -1], ["CpuPeriod": 999],
+        ]
+        for b in bad {
+            #expect(Wire.call("POST", "/containers/create", ["Image": "unit/base:1", "HostConfig": b]).status == 400, "\(b)")
+            #expect(Wire.call("POST", "/containers/unit-lim/update", b).status == 400, "\(b)")
+        }
+        func host() -> [String: Any] { Wire.call("GET", "/containers/unit-lim/json").json["HostConfig"] as? [String: Any] ?? [:] }
+        let kept = try ResourceLimits.parse(host())
+        #expect(kept.memory == 6_291_456 && kept.quota == 100_000 && kept.period == 100_000)  // transactional
+        // partial update: memory changes; a zero NanoCpus is a placeholder meaning "leave the CPU limit be"
+        #expect(Wire.call("POST", "/containers/unit-lim/update", ["Memory": 8_388_608, "NanoCpus": 0]).status == 200)
+        let after = try ResourceLimits.parse(host())
+        #expect(after.memory == 8_388_608 && after.quota == 100_000)
+    }
+
+    // Mode switches: a quota set over a NanoCpus replaces it (even -1, which means unlimited); a period-only
+    // change against a live NanoCpus is refused so it cannot silently drop the CPU limit.
+    @Test func resourceLimitModesSwitchWithoutSilentClearing() throws {
+        defer { remove("unit-swap") }
+        #expect(Wire.call("POST", "/containers/create?name=unit-swap", ["Image": "unit/base:1", "HostConfig": ["NanoCpus": 500_000_000]]).status == 201)
+        #expect(Wire.call("POST", "/containers/unit-swap/update", ["CpuPeriod": 150_000]).status == 400)  // would orphan NanoCpus
+        #expect(Wire.call("POST", "/containers/unit-swap/update", ["CpuQuota": 50_000]).status == 200)
+        func host() -> [String: Any] { Wire.call("GET", "/containers/unit-swap/json").json["HostConfig"] as? [String: Any] ?? [:] }
+        #expect(host()["NanoCpus"] as? Int == 0)  // cleared by the switch
+        var l = try ResourceLimits.parse(host())
+        #expect(l.quota == 50_000 && l.period == 100_000)  // period absent from HostConfig: default asserted here
+        #expect(Wire.call("POST", "/containers/unit-swap/update", ["CpuQuota": -1]).status == 200)  // unlimited
+        l = try ResourceLimits.parse(host())
+        #expect(l.quota == 0 && l.period == 100_000)
     }
 
     @Test func createMergesTheImageAndChecksTheRequest() {

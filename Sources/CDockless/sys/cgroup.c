@@ -2,9 +2,7 @@
 // runtimes read to size heaps and thread pools. The engine is the container, so there is one cgroup, its
 // namespace's root ("0::/" in /proc/<pid>/cgroup), which no process leaves.
 //
-// The limits are those dockless enforces, which are none: --memory, --cpus, --cpu-quota, --cpuset-cpus and
-// --pids-limit do not reach the engine, so each file of a limit says max, whatever the container was started with.
-//
+// The monitor can change the memory limit and CPU quota while a process has their files open.
 // The files are made once, when a program first looks, in <proc_dir>-cgroup (/sys/fs). Those of numbers that
 // change are left empty: vm/cgroup.c makes their text as they are read.
 #include "sys.h"
@@ -22,7 +20,7 @@ static const struct { const char *name, *text; enum cgroup_live live; } files[] 
   {"cgroup.subtree_control", "\n", CG_FIXED},
   {"cgroup.threads", "", CG_THREADS},
   {"cgroup.type", "domain\n", CG_FIXED},
-  {"cpu.max", "max 100000\n", CG_FIXED},
+  {"cpu.max", "", CG_CPU_MAX},
   {"cpu.stat", "", CG_CPU_STAT},
   {"cpu.weight", "100\n", CG_FIXED},
   {"cpuset.cpus", "\n", CG_FIXED},
@@ -33,7 +31,7 @@ static const struct { const char *name, *text; enum cgroup_live live; } files[] 
   {"memory.events", "low 0\nhigh 0\nmax 0\noom 0\noom_kill 0\noom_group_kill 0\n", CG_FIXED},
   {"memory.high", "max\n", CG_FIXED},
   {"memory.low", "0\n", CG_FIXED},
-  {"memory.max", "max\n", CG_FIXED},
+  {"memory.max", "", CG_MEM_MAX},
   {"memory.min", "0\n", CG_FIXED},
   {"memory.oom.group", "0\n", CG_FIXED},
   {"memory.peak", "", CG_MEM_PEAK},

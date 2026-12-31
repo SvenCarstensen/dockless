@@ -76,7 +76,8 @@ extension API {
         }
         for k in (c.config["ExposedPorts"] as? [String: Any] ?? [:]).keys where ports[k] == nil { ports[k] = NSNull() }
         var state: [String: Any] = [
-            "Status": c.paused ? "paused" : c.state, "Running": c.state == "running", "Paused": c.paused, "Restarting": c.state == "restarting", "OOMKilled": false, "Dead": false,
+            "Status": c.paused ? "paused" : c.state, "Running": c.state == "running", "Paused": c.paused, "Restarting": c.state == "restarting",
+            "OOMKilled": c.ms.oomKilled == true, "Dead": false,
             "Pid": Int(c.pid), "ExitCode": c.exitCode, "Error": "", "StartedAt": iso(c.startedAt), "FinishedAt": iso(c.finishedAt),
         ]
         if let h = c.health { state["Health"] = h }

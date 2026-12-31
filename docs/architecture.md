@@ -66,10 +66,15 @@ usual size. A client that falls so far behind that a file it had not read is gon
   `statfs` gives `/proc` its Linux type, by which systemd tells that it is mounted.
   Following a link out of `/proc` gives the target's device number.
   `/sys/fs/cgroup` is a [cgroup v2 mount](../Sources/CDockless/sys/cgroup.c), read-only as Docker's is,
-  with one cgroup, the container's. The limits in it are the ones dockless enforces, so far none: every
-  limit reads `max`, whatever `docker run` was given. Its files are made when a program first looks there.
-  The numbers that change ([`memory.current`, `cpu.stat`, `pids.current`](../Sources/CDockless/vm/cgroup.c)
-  and the lists of processes) are worked out when they are read, and nothing counts them in between.
+  with one cgroup per container. The monitor and the engine share a fresh file mapped
+  for each run. The monitor publishes the [limits](usage.md#cpu-and-memory-limits)
+  and throttle counters there. The engine uses the memory limit when assigning 16 KiB
+  chunks and records an out-of-memory exit in the same mapping. The monitor separately
+  checks the engine's macOS footprint, including memory outside the guest allocator.
+  It measures CPU time across the engine's threads and stops the engine when it has spent
+  the period's quota. A throttle ending leaves a user-paused container paused.
+  The [live cgroup files](../Sources/CDockless/vm/cgroup.c) include `cpu.max`, `cpu.stat`,
+  `memory.max`, `memory.current`, `pids.current` and the process lists.
   CPU time and memory are the engine process's. A mount of the container's own at that path covers the view. Faults
   can reach programs as signals, which matters for JITs and CPU feature probes.
   [Record locks and `flock`](../Sources/CDockless/vm/reclock.c) are the engine's

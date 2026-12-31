@@ -329,6 +329,10 @@ int dkl_main(int argc, char **argv) {
       if (unsupported_open(v)) { fprintf(stderr, "dockless: --unsupported %s: %s\n", v, strerror(errno)); return 2; }
       i += 2; continue;
     }
+    if (!strcmp(a, "--resources")) {
+      if (resources_open(v)) { fprintf(stderr, "dockless: --resources %s: %s\n", v, strerror(errno)); return 2; }
+      i += 2; continue;
+    }
     if (!strcmp(a, "--net-counts")) {  // what goes over eth0, for docker stats (sys/netcount.c)
       if (net_count_open(v)) { fprintf(stderr, "dockless: --net-counts %s: %s\n", v, strerror(errno)); return 2; }
       i += 2; continue;

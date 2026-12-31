@@ -14,6 +14,7 @@ struct MonitorSpec: Codable {
     var env: [String]
     var cwd: String
     var gpuDirectory: String?
+    var limits: ResourceLimits?  // a container's only, never an exec client's
     var tty = false
     var stdin = false  // the container is given input (OpenStdin; an exec's AttachStdin)
     var stdinOnce = false  // its input ends with the first attached client's
@@ -58,6 +59,7 @@ struct MonitorState: Codable {
     var paused = false
     var generation = 0
     var startError: String?
+    var oomKilled: Bool?  // absent in records written before resource limits
     var health: Health?
     struct Health: Codable {
         var status = "starting"
@@ -92,7 +94,14 @@ final class Monitor: @unchecked Sendable {
     var stdinClosed = false
     var finished = false  // no run will come any more
 
-    init(_ spec: MonitorSpec) { self.spec = spec }
+    var limits: ResourceLimits?
+    var controller: ResourceMonitor?
+    var reaped = false
+
+    init(_ spec: MonitorSpec) {
+        self.spec = spec
+        limits = spec.limits
+    }
 
     // ---- the entry: runs until the container has ended for good; its last exit code
     static func main(_ specPath: String) -> Int32 {
@@ -166,10 +175,17 @@ final class Monitor: @unchecked Sendable {
                 Store.mkdirs(d)
                 chmod(d, 0o1777)
             }
+            st.oomKilled = false
             let ch: Engine.Process
             do {
+                var args = spec.args
+                if let limits, !spec.exec {
+                    let path = API.resourcePath(spec.state)
+                    controller = try ResourceMonitor(path: path, limits: limits)
+                    args = ["--resources", path] + args
+                }
                 ch = try API.spawn(
-                    API.Launch(args: spec.args, env: spec.env, cwd: spec.cwd, gpuDirectory: spec.gpuDirectory),
+                    API.Launch(args: args, env: spec.env, cwd: spec.cwd, gpuDirectory: spec.gpuDirectory),
                     tty: spec.tty, stdin: spec.stdin, size: spec.rows.map { ($0, spec.cols ?? 80) }, control: !spec.exec)
             } catch {
                 appendErr("\(error)")
@@ -185,6 +201,8 @@ final class Monitor: @unchecked Sendable {
                 break
             }
             child = ch
+            reaped = false
+            controller?.start(ch.pid)
             stdinClosed = false
             let g = DispatchGroup()
             for o in ch.output {
@@ -221,7 +239,11 @@ final class Monitor: @unchecked Sendable {
             }
             cond.unlock()
             do {
-                code = try Run.waitChild(ch.pid).code
+                if let controller {
+                    code = try waitForEngine(ch.pid, controller)
+                } else {
+                    code = try Run.waitChild(ch.pid).code
+                }
             } catch {
                 appendErr("\(error)")
                 code = 125
@@ -251,6 +273,11 @@ final class Monitor: @unchecked Sendable {
             if let s = child?.stdin, s >= 0 { close(s) }  // (StdinOnce may have closed it already)
             if ch.control >= 0 { close(ch.control) }
             child = nil
+            if code == 137, controller?.page.pointee.oom == 1 {
+                st.oomKilled = true
+                save("oom")
+            }
+            controller = nil
             ranFor = Date().timeIntervalSince1970 - st.startedAt
             st.state = "exited"
             st.pid = 0
@@ -472,9 +499,11 @@ final class Monitor: @unchecked Sendable {
                 while attached.contains(where: { $0.conn === conn }) && !conn.closed { cond.wait(until: Date().addingTimeInterval(1)) }
                 cond.unlock()
             }
+        case "limits":
+            reply(conn, changeLimits(w) ? "ok" : "rejected")
         case "signal":
             cond.lock()
-            if let n = Int(w.count > 1 ? w[1] : ""), let ch = child {
+            if !reaped, let n = Int(w.count > 1 ? w[1] : ""), let ch = child {
                 if n == 9 {
                     stopping = true
                     if st.paused { pause(false) }
@@ -492,7 +521,7 @@ final class Monitor: @unchecked Sendable {
             cond.lock()
             stopping = true
             cond.broadcast()
-            if let ch = child {
+            if !reaped, let ch = child {
                 let gen = st.generation
                 if st.paused { pause(false) }
                 if sig == 9 || ch.control < 0 {
@@ -503,7 +532,7 @@ final class Monitor: @unchecked Sendable {
                 }
                 let deadline = Date().addingTimeInterval(t)
                 while st.state == "running" && st.generation == gen && cond.wait(until: deadline) {}
-                if st.state == "running" && st.generation == gen {
+                if !reaped && st.state == "running" && st.generation == gen {
                     kill(-ch.pid, SIGKILL)
                     while st.state == "running" && st.generation == gen { cond.wait() }
                 }
@@ -515,7 +544,7 @@ final class Monitor: @unchecked Sendable {
             reply(conn, "ok")
         case "pause":  // ok, or "not running" (the run over meanwhile: nothing paused)
             cond.lock()
-            let running = child != nil
+            let running = child != nil && !reaped
             if running { pause(w.count > 1 && w[1] == "1") }
             cond.unlock()
             reply(conn, running ? "ok" : "not running")
@@ -543,8 +572,7 @@ final class Monitor: @unchecked Sendable {
     // cond held
     func pause(_ on: Bool) {
         guard let ch = child else { return }
-        let sig = on ? SIGSTOP : SIGCONT
-        kill(-ch.pid, sig)  // (a health check's process with it: the engine's)
+        if controller?.throttled != true { kill(-ch.pid, on ? SIGSTOP : SIGCONT) }
         st.paused = on
         save()
         tell(on ? "pause" : "unpause")

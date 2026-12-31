@@ -174,7 +174,8 @@ void snd_closed(int h);
 
 // sys/cgroup.c: the container's cgroup, read-only at /sys/fs/cgroup. Its files whose text is made as they are
 // read (vm/cgroup.c), by their place in cgroup_files; the others hold theirs
-enum cgroup_live { CG_FIXED, CG_PROCS, CG_THREADS, CG_CPU_STAT, CG_MEM_CURRENT, CG_MEM_PEAK, CG_MEM_STAT, CG_PIDS };
+enum cgroup_live { CG_FIXED, CG_PROCS, CG_THREADS, CG_CPU_STAT, CG_MEM_CURRENT, CG_MEM_PEAK, CG_MEM_STAT, CG_PIDS, CG_MEM_MAX, CG_CPU_MAX };
+int resources_open(const char *path);
 int cgroup_path(const char *guest, char *out);  // its host file (out NULL: only whether the path is the view's)
 int cgroup_on(void);  // 0: a mount of the container's own is there instead
 enum cgroup_live cgroup_live(const char *host);

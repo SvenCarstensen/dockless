@@ -205,6 +205,32 @@ runs Docker's official tests for [popular images](../scripts/compat.sh), includi
 PostgreSQL, MySQL, Redis, Node.js and Python. It skips the registry push and pull
 test because that test runs Docker itself inside a privileged container.
 
+### CPU and memory limits
+
+```sh
+docker run -d --name limited --cpus=0.5 --memory=256m alpine:3.22 sleep 300
+docker exec limited cat /sys/fs/cgroup/cpu.max /sys/fs/cgroup/memory.max
+docker update --cpus=1 --memory=384m limited
+docker rm -f limited
+```
+
+Compose's `cpus` and `mem_limit` set the same limits. They cover all the processes in
+the engine, including health checks and commands started by `docker exec`. Changes
+take effect while the container runs and persist across restarts.
+
+- `--cpus=0.5` gives the engine 50 ms of CPU time per 100 ms of elapsed time. Two busy
+  threads can spend it in 25 ms. Alternatively, use `--cpu-period` and `--cpu-quota` in
+  microseconds. Set the quota to `-1` to remove it. The monitor samples CPU usage, so short
+  bursts can exceed the quota. Excess time is charged to subsequent periods.
+- `--memory` limits guest RAM allocations and the engine's macOS memory footprint.
+  This includes engine overhead, so leave room for it. The engine can briefly exceed
+  the footprint limit between samples. If it runs out of memory the whole container
+  exits with code 137 and `docker inspect` reports `State.OOMKilled`. Lowering the limit
+  below current usage can also end the container. The guest RAM ceiling remains 16 GiB.
+- These controls apply to containers started through the Docker API. They exclude separate
+  host helpers such as the GPU renderer. The read-only cgroup files report the CPU quota
+  and memory limit, including changes made by `docker update`.
+
 ### Stats
 
 `docker stats` shows the numbers of the container's engine process, which runs its execs too.
@@ -241,13 +267,8 @@ epoll, are omitted. Builds print warnings after the affected `RUN` step.
   guest capabilities, but applications still lack Linux namespaces, cgroups they can change,
   the `mount` system call, iptables, FUSE, raw sockets and io_uring.
   Only limited CPU information and the container's own cgroup are available in `/sys`.
-- Resource limits are not enforced. `--memory`, `--cpus`, `--cpu-quota`, `--cpuset-cpus` and
-  `--pids-limit` are accepted with a warning and `docker inspect` shows them, but a container may
-  use every CPU of the Mac and up to 16 GiB of memory. `/sys/fs/cgroup` tells programs so: its limits
-  read `max`.
-  Runtimes that size themselves by the container's limits use the Mac's CPU count and memory. Give them
-  a size of their own when that is too much, for example `-XX:MaxRAMPercentage` or `-Xmx` for Java, `GOMAXPROCS` for Go,
-  `DOTNET_GCHeapHardLimit` for .NET and `--max-old-space-size` for Node.js.
+- CPU affinity (`--cpuset-cpus`), CPU shares, memory reservations, swap limits and PID limits
+  are unsupported. See [CPU and memory limits](#cpu-and-memory-limits) for supported options.
 - `ptrace` covers what `strace`, LeakSanitizer and `gdb` use: stops, system call
   tracing, events, reading and writing registers and memory, single-step, and
   hardware breakpoints and watchpoints. A watchpoint does not see what a system

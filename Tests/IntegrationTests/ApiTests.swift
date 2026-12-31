@@ -2192,8 +2192,7 @@ import Testing
         #expect(Self.text(try Self.call("GET", "/containers/tm/logs?stdout=1&stderr=1").body) == "tmpfs 256\ntmpfs 512\n")
     }
 
-    // the cgroup in a container (its root a name store): the limits it was started with are not enforced, so it
-    // is shown none; an exec is in it; --tmpfs /sys/fs/cgroup covers it
+    // Unlimited defaults and a mount covering /sys/fs/cgroup.
     @Test func cgroupShowsWhatIsEnforced() throws {
         let server = try Self.startServer()
         defer {
@@ -2203,7 +2202,7 @@ import Testing
         try Self.alpine()
         let bind = "\(Fixture.root)/tmp/dockless-tests/cgroups:/cgroups:ro"
         let script = "/cgroups; cd /sys/fs/cgroup; cat /proc/self/root/sys/fs/cgroup/memory.max cpu.max pids.max pids.current; ls ../cgroup | wc -l; stat -f -c %t ."
-        let limits: [String: Any] = ["Memory": 268_435_456, "NanoCpus": 1_500_000_000, "PidsLimit": 100, "Binds": [bind]]
+        let limits: [String: Any] = ["Binds": [bind]]
         for (name, host) in [("cg", limits), ("cgt", ["Tmpfs": ["/sys/fs/cgroup": ""]])] {
             let cmd = name == "cg" ? script : "stat -f -c %T /sys/fs/cgroup; ls /sys/fs/cgroup; grep -c cgroup2 /proc/mounts"
             #expect(try Self.call("POST", "/containers/create?name=\(name)", ["Image": "alpine:3.22", "Cmd": ["sh", "-c", cmd], "HostConfig": host]).status == 201)
@@ -2213,6 +2212,82 @@ import Testing
         let log = Self.text(try Self.call("GET", "/containers/cg/logs?stdout=1&stderr=1").body)
         #expect(log == "cgroup ok\nmax\nmax 100000\nmax\n2\n31\n63677270\n", "\(log)")
         #expect(Self.text(try Self.call("GET", "/containers/cgt/logs?stdout=1&stderr=1").body) == "tmpfs\n0\n")
+    }
+
+    @Test func cgroupLimitsAreEnforced() throws {
+        let server = try Self.startServer()
+        defer {
+            for c in ["cgl", "cgo"] { _ = try? Self.call("DELETE", "/containers/\(c)?force=1") }
+            Self.stopServer(server)
+        }
+        try Self.alpine()
+        let mi = 1 << 20
+        let cglLimits: [String: Any] = ["Memory": 96 * mi, "NanoCpus": 250_000_000]  // 0.25 core
+        let cglCreate: [String: Any] = ["Image": "alpine:3.22", "Cmd": ["sh", "-c", "while :; do :; done"], "HostConfig": cglLimits]
+        #expect(try Self.call("POST", "/containers/create?name=cgl", cglCreate).status == 201)
+        #expect(try Self.call("POST", "/containers/cgl/start").status == 204)
+        func sh(_ cmd: String) throws -> String {  // an exec's stdout (the main command spins meanwhile)
+            let e = try Self.json("POST", "/containers/cgl/exec", ["Cmd": ["sh", "-c", cmd], "AttachStdout": true])
+            let id = e["Id"] as? String ?? ""
+            let frames = try Self.hijack("/exec/\(id)/start", ["Detach": false], stdin: "")
+            return frames.filter { $0.0 == 1 }.map { $0.1 }.joined()
+        }
+        #expect(try sh("cat /sys/fs/cgroup/memory.max /sys/fs/cgroup/cpu.max") == "100663296\n25000 100000\n")
+        // live update: memory and cpu quota change in place, the running container included
+        #expect(try Self.call("POST", "/containers/cgl/update", ["Memory": 64 * mi, "NanoCpus": 500_000_000]).status == 200)
+        #expect(try sh("cat /sys/fs/cgroup/memory.max /sys/fs/cgroup/cpu.max") == "67108864\n50000 100000\n")
+        // the stats' memory limit follows memory.max
+        let s0 = try Self.json("GET", "/containers/cgl/stats?stream=false&one-shot=true")
+        #expect((s0["memory_stats"] as? [String: Any])?["limit"] as? Int == 67_108_864)
+        // A busy shell at half a core should spend about a second of CPU time in two seconds.
+        let t0 = Date()
+        usleep(2_000_000)
+        let wall = Date().timeIntervalSince(t0)
+        let s1 = try Self.json("GET", "/containers/cgl/stats?stream=false&one-shot=true")
+        let cpu0 = ((s0["cpu_stats"] as? [String: Any])?["cpu_usage"] as? [String: Any])?["total_usage"] as? Int ?? 0
+        let cpu1 = ((s1["cpu_stats"] as? [String: Any])?["cpu_usage"] as? [String: Any])?["total_usage"] as? Int ?? 0
+        let cpu = Double(cpu1 - cpu0) / 1e9
+        #expect(cpu > wall * 0.2, "the loop used no cpu")
+        #expect(cpu <= wall * 0.7, "cpu \(cpu) s in \(wall) s of wall: not throttled")
+        let thr = ((s1["cpu_stats"] as? [String: Any])?["throttling_data"] as? [String: Any])?["throttled_periods"] as? Int ?? 0
+        #expect(thr > 0, "no throttling recorded")
+        // pause and unpause show in State
+        #expect(try Self.call("POST", "/containers/cgl/pause").status == 204)
+        var cglState = ((try Self.json("GET", "/containers/cgl/json"))["State"] as? [String: Any]) ?? [:]
+        #expect(cglState["Paused"] as? Bool == true)
+        // A fresh quota must not resume a user-paused engine.
+        func currentCPU() throws -> Int {
+            let stats = try Self.json("GET", "/containers/cgl/stats?stream=false&one-shot=true")
+            let usage = (stats["cpu_stats"] as? [String: Any])?["cpu_usage"] as? [String: Any]
+            return try #require(usage?["total_usage"] as? Int)
+        }
+        let pausedCPU = try currentCPU()
+        #expect(try Self.call("POST", "/containers/cgl/update", ["CpuPeriod": 50_000, "CpuQuota": 75_000]).status == 200)
+        usleep(250_000)
+        #expect(try currentCPU() - pausedCPU < 10_000_000)
+        #expect(try Self.call("POST", "/containers/cgl/unpause").status == 204)
+        cglState = ((try Self.json("GET", "/containers/cgl/json"))["State"] as? [String: Any]) ?? [:]
+        #expect(cglState["Paused"] as? Bool == false)
+        #expect(try sh("cat /sys/fs/cgroup/cpu.max") == "75000 50000\n")
+        #expect(try Self.call("POST", "/containers/cgl/restart?t=0").status == 204)
+        #expect(try sh("cat /sys/fs/cgroup/memory.max /sys/fs/cgroup/cpu.max") == "67108864\n75000 50000\n")
+        #expect(try Self.call("POST", "/containers/cgl/kill").status == 204)
+        #expect(try Self.json("POST", "/containers/cgl/wait")["StatusCode"] as? Int == 137)
+        #expect((try Self.json("GET", "/containers/cgl/json")["State"] as? [String: Any])?["OOMKilled"] as? Bool == false)
+
+        // Bounded even if enforcement fails. No data or host mount is needed.
+        let cgoLimits: [String: Any] = ["Memory": 96 * mi]
+        let cgoCreate: [String: Any] = ["Image": "alpine:3.22", "Cmd": ["awk", "BEGIN{s=\"x\";for(i=0;i<27;i++)s=s s}"], "HostConfig": cgoLimits]
+        #expect(try Self.call("POST", "/containers/create?name=cgo", cgoCreate).status == 201)
+        #expect(try Self.call("POST", "/containers/cgo/start").status == 204)
+        var state: [String: Any] = [:]
+        for _ in 0..<200 {
+            state = ((try Self.json("GET", "/containers/cgo/json"))["State"] as? [String: Any]) ?? [:]
+            if (state["Status"] as? String) != "running" { break }
+            usleep(50_000)
+        }
+        #expect(state["OOMKilled"] as? Bool == true, "\(state)")
+        #expect(state["ExitCode"] as? Int == 137, "\(state)")
     }
 
     // the calls of Guest/tmpcalls.c, memseals.c, nodecalls.c and fdcalls.c in a container with --tmpfs: its root a name store, their

@@ -39,10 +39,9 @@ extension API {
         return true
     }
 
-    // Resource limits a create or an update asks for, which the engine holds no container to: said, as Docker
-    // says it of a limit its kernel cannot hold (0 is not given, -1 unlimited)
+    // Only warn for controls that the monitor cannot enforce.
     static let limitOptions = [
-        ("Memory", "--memory"), ("MemorySwap", "--memory-swap"), ("MemoryReservation", "--memory-reservation"), ("NanoCpus", "--cpus"), ("CpuQuota", "--cpu-quota"),
+        ("MemorySwap", "--memory-swap"), ("MemoryReservation", "--memory-reservation"),
         ("CpuShares", "--cpu-shares"), ("CpusetCpus", "--cpuset-cpus"), ("PidsLimit", "--pids-limit"),
     ]
     static func limitWarnings(_ resources: [String: Any]) -> [String] {
@@ -71,6 +70,7 @@ extension API {
             (iid, arch) = (id, Store.arch(ofImage: "\(Store.home)/i/\(id)"))
         }
         var hc = (b.removeValue(forKey: "HostConfig") as? [String: Any] ?? [:]).filter { !$0.key.hasPrefix("Dkl") }  // (dockless's own are not a client's to give)
+        _ = try ResourceLimits.parse(hc)
         _ = try gpuDirectory(hc)
         _ = try soundRequested(hc)
         if let json = seccompJSON(hc) { _ = try seccompProgram(json, hc) }  // (a profile Docker refuses: refused at the create, as Docker's)

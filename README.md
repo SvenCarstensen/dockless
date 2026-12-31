@@ -96,7 +96,8 @@ You can also [run it manually](docs/usage.md#connecting-clients) with `dockless 
 
 ## Compatibility
 
-dockless lacks full privileged mode, resource limits (cgroups), iptables and FUSE.
+Use [CPU and memory limits](docs/usage.md#cpu-and-memory-limits) with Docker or Compose.
+dockless lacks full privileged mode, writable cgroups, iptables and FUSE.
 `strace` and `gdb` work, though ptrace is not complete.
 See [known limitations](docs/usage.md#known-limitations).
 

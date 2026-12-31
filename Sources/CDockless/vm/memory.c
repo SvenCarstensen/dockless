@@ -42,6 +42,15 @@ uint64_t chunk_try_alloc(void) {
   // all of it in use, some only waiting for a flush: taken back, and taken here before the lock goes, else
   // another allocator could take it first (a second at most: a vCPU leaves guest code within microseconds of a kick)
   for (int k = 0; !pa; k++) {
+    // Check both recycled and fresh chunks. Quarantined chunks count until the pending flush
+    // completes. Recheck after tlb_reclaim drops the lock, including any docker update meanwhile.
+    uint64_t limit = engine_resources ? __atomic_load_n(&engine_resources->memory, __ATOMIC_ACQUIRE) : 0;
+    if (limit && ram_next / CH - 1 - nfree >= limit / CH) {
+      if (nquar && k < 20000) { tlb_reclaim(); continue; }
+      __atomic_store_n(&engine_resources->oom, 1, __ATOMIC_RELEASE);
+      pthread_mutex_unlock(&ram_lock);
+      _exit(137);
+    }
     if (nfree) pa = free_chunks[--nfree];
     else if (ram_next + CH <= ram_end) { pa = RAM_IPA + ram_next; ram_next += CH; }
     else if (nquar && k < 20000) tlb_reclaim();
