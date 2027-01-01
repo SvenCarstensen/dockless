@@ -9,6 +9,12 @@ portable or intended for other programs. The structs in `Sources/CDockless/sys/s
 `index.c` and the `CREATE TABLE` statements in `store.c` define the exact layouts. A format
 change updates its version and this page in the same commit.
 
+Image references use a SHA-256 filename over the normalized registry, repository and
+tag or digest, separated by NUL bytes. A legacy filename with underscores is used
+only when its stored reference matches the requested name. A legacy record containing
+only a config ID cannot prove which repository owned it. Its image is still available
+by ID and can be tagged again.
+
 ## The home directory
 
 `~/.dockless`, or `$DOCKLESS_HOME`. The path is kept short because a container's unix sockets become host

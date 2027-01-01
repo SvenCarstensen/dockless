@@ -69,8 +69,10 @@ docker compose up -d  # in a project with a compose.yaml
 
 ### Building images
 
-dockless uses Buildx with the default `docker` driver.
-The `docker-container` driver is unsupported. Install the plugin if needed,
+The default Buildx `docker` driver and the [remote driver](docs/buildkit-remote.md) use the built-in worker.
+The experimental [`docker-container` driver](docs/buildkit-native.md) runs the selected
+BuildKit image in the same syscall engine as other containers.
+Install the plugin if needed,
 then build from a directory with a Dockerfile.
 
 ```sh

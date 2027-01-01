@@ -196,7 +196,8 @@ volumes or bind mounts. Check a path's Time Machine status with `tmutil isexclud
 
 The API supports container lifecycle operations, exec, attach, logs, wait, signals,
 pause, [stats](#stats), restart policies, health checks, published ports,
-networks, volumes, `docker cp`, image pulls, tagging and removal, `docker system df`,
+networks, volumes, `docker cp`, image pulls, [Docker archive loading](buildkit-remote.md),
+tagging and removal, `docker system df`,
 BuildKit sessions and events. `docker events --since` also tells what happened while the server
 was stopped, from [a log](architecture.md#events) of the last few thousand events. An image's size is the bytes of its layers' files, as in
 Docker's classic image store. Docker's containerd image store also counts the compressed

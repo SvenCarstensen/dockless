@@ -5,6 +5,10 @@ without a Linux kernel. A macOS process, the engine, handles the programs' syste
 calls and page faults. This lets a container start without booting a guest OS,
 use files directly on the Mac and release its memory when it exits.
 
+The [Buildx docker-container driver](buildkit-native.md) uses the same engine for the
+BuildKit daemon and its child processes. Linux mount operations, namespaces and
+cgroup files are implemented in CDockless.
+
 ## From a Docker command to a process
 
 1. The Docker CLI connects to `~/.dockless/docker.sock`. With the
