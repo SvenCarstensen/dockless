@@ -20,8 +20,9 @@ docker --context dockless buildx build --builder dedicated --platform linux/arm6
 docker --context dockless buildx stop dedicated
 ```
 
-The first bootstrap needs the BuildKit image. Check that the worker reports the
-`native` snapshotter. A named volume under `/var/lib/buildkit` holds its state across
+The first bootstrap needs the BuildKit image. With the stock image and a new builder,
+check that the worker reports `org.mobyproject.buildkit.worker.snapshotter: overlayfs`.
+A named volume under `/var/lib/buildkit` holds its state across
 stops. A later build using the same builder starts the daemon again. Use
 `docker --context dockless buildx rm dedicated` to remove the builder and discard its state.
 To keep that state for reuse, add `--keep-state` to the removal command.
@@ -32,6 +33,12 @@ To keep that state for reuse, add `--keep-state` to the removal command.
   remount, move, detach and `pivot_root`. A mount namespace has its own view of the
   container's image, volumes and temporary directories. The guest cannot name a new
   host directory to mount. Read-only and execution restrictions follow open files.
+* The [mount API](architecture.md#guest-mount-descriptors) creates and configures
+  filesystems through descriptors, clones and attaches mount trees and changes
+  attributes on guest mounts.
+* [Guest OverlayFS](storage.md#guest-overlayfs) merges snapshot directories and
+  copies files into the writable layer on demand. BuildKit can use its own
+  overlay snapshotter for Dockerfile instructions and cached snapshots.
 * [Namespace handles](../Sources/CDockless/vm/namespace.c) retain mount, UTS, IPC,
   PID and cgroup views across `clone`, `unshare` and `setns`. A new proc mount shows
   processes in its PID namespace. The engine also implements the session keyring
@@ -43,10 +50,16 @@ To keep that state for reuse, add `--keep-state` to the removal command.
 
 ## Scope and tests
 
-The supported path uses the native snapshotter. Guest OverlayFS, shared mount
-propagation, FUSE, separate user, network and time namespaces, and general-purpose
-kernel key storage remain outside this implementation. A guest tmpfs uses a private
-directory with file-size accounting. Backing storage and accounting slots survive
+[Guest OverlayFS](storage.md#guest-overlayfs) accepts nested lower layers,
+metadata-only copies, directory redirects and indexed hard links. Keep the
+backing directories in place. [Mount propagation](architecture.md#guest-mount-descriptors)
+works across guest mount namespaces. [ID-mapped mounts](idmapped-mounts.md)
+translate ownership on bind clones of ordinary guest filesystems and tmpfs.
+User namespaces support ID maps with restricted capabilities. Network and time
+namespaces, FUSE and general-purpose kernel key storage remain unsupported.
+
+A guest tmpfs uses a private directory with file-size accounting.
+Backing storage and accounting slots survive
 detach until engine exit, with a limit of 4096 guest tmpfs allocations per engine.
 Use an explicit platform list for cross-platform builds. The list from automatic
 platform discovery can be shorter than the set the engine executes.
@@ -64,3 +77,5 @@ runs the [guest probes](../scripts/buildkit-native) on ARM64 and x86-64.
 A two-platform build executes a binary for each target, loads the images, runs both
 variants and verifies a cached local export after the builder restarts.
 Separate instructions check cache reuse, fresh tmpfs contents and secret isolation.
+A multi-layer build verifies that file edits, renames, deletions and replacement
+directories survive the next instruction and image export and import.

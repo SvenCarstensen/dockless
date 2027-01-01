@@ -270,8 +270,12 @@ epoll, are omitted. Builds print warnings after the affected `RUN` step.
 - Use [trusted images](architecture.md#security). The `--privileged` flag grants guest
   capabilities. With `CAP_SYS_ADMIN`, programs can mount filesystems within the guest,
   create mount, UTS, IPC, PID and cgroup namespaces and manage child cgroups with
-  the `pids` controller. User, network and time namespaces, OverlayFS, iptables, FUSE,
-  raw sockets and io_uring remain unsupported.
+  the `pids` controller. See [guest OverlayFS](storage.md#guest-overlayfs) and
+  [guest mount descriptors](architecture.md#guest-mount-descriptors) for the supported
+  mount options. [User namespaces](idmapped-mounts.md) support UID and GID
+  maps for bind mounts. Nested user namespaces and namespace-scoped capabilities
+  are unavailable. Network and time namespaces, iptables, FUSE, raw sockets
+  and io_uring remain unsupported.
 - The Docker API does not support CPU affinity (`--cpuset-cpus`), CPU shares,
   memory reservations, swap limits or `--pids-limit`. See
   [CPU and memory limits](#cpu-and-memory-limits) for supported options.
@@ -290,7 +294,9 @@ epoll, are omitted. Builds print warnings after the affected `RUN` step.
   (TCP over IPv4; macOS may ask whether to accept incoming connections). Other addresses in `-p` are ignored.
   `docker ps` and `docker port` show where a port really listens. A container port is published at one host
   port: of several, only one listens.
-- [Image builds](builds.md) require the default `docker` driver.
+- [Image builds](builds.md) use the built-in worker with the `docker` and `remote`
+  drivers. The experimental [`docker-container` driver](buildkit-native.md) has
+  its own cache and requires a privileged builder container.
 
 ### File permissions
 

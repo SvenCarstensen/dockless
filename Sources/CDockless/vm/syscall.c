@@ -29,6 +29,12 @@ static void timeout_left(mm_t *m, uint64_t va, const int64_t ts[2], uint64_t ela
 // a read or write on a coredump_filter's host fd h (vm/procfs.c answers each piece): a vector one a piece per
 // segment, as Linux does a file with only .read and .write; a read from the fd's offset (or the one given)
 // moves it as Linux's would; a write leaves it. proc_lock held.
+static int user_map_fd(vtask_t *t, int fd) {
+  pthread_mutex_lock(&proc_lock);
+  int result = proc_dump_user_map(fd_host(t->proc, fd));
+  pthread_mutex_unlock(&proc_lock);
+  return result;
+}
 static int64_t dump_io(mm_t *m, int h, int nr, const uint64_t *a) {
   int vec = nr == 65 || nr == 66 || nr == 69 || nr == 70 || nr == 286 || nr == 287, rd = nr == 63 || nr == 65 || nr == 67 || nr == 69 || nr == 286;
   if ((nr == 69 || nr == 70) && (int64_t)a[3] < 0) return -EINVAL;  // (-1, the fd's offset, is preadv2's and pwritev2's only)
@@ -46,7 +52,22 @@ static int64_t dump_io(mm_t *m, int h, int nr, const uint64_t *a) {
     if (!total) { free(iov); return 0; }
     if (a[5] & ~1ull) { free(iov); return -95; }  // (Linux's EOPNOTSUPP)
   }
-  int64_t off = at ? (int64_t)a[3] : rd ? lseek(h, 0, SEEK_CUR) : 0, done = 0;
+  int user_map = proc_dump_user_map(h);
+  int64_t off = at ? (int64_t)a[3] : rd || user_map ? lseek(h, 0, SEEK_CUR) : 0, done = 0;
+  if (user_map && !rd) {
+    if (off != 0) { free(iov); return -EINVAL; }
+    char text[4096]; size_t size = 0;
+    for (uint64_t k = 0; k < (vec ? a[2] : 1); k++) {
+      uint64_t base = vec ? iov[2 * k] : a[1], len = vec ? iov[2 * k + 1] : a[2];
+      if (len >= sizeof text - size) { free(iov); return -EINVAL; }
+      if (len && user_read(m, base, text + size, len)) { free(iov); return -EFAULT; }
+      size += (size_t)len;
+    }
+    free(iov);
+    proc_dump_write(h, text, size, &done);
+    if (done > 0 && !at) lseek(h, done, SEEK_SET);
+    return done;
+  }
   if (off < 0) { free(iov); return -EINVAL; }
   uint64_t nseg = vec ? a[2] : 1;
   for (uint64_t k = 0; k < nseg; k++) {
@@ -54,8 +75,9 @@ static int64_t dump_io(mm_t *m, int h, int nr, const uint64_t *a) {
     if (vec && !len) continue;
     int64_t one;
     if (rd) {
-      char tmp[16];  // (9 bytes at most to read; only what is read checked as the guest's to write)
-      proc_dump_read(h, (uint64_t)off, tmp, (size_t)(len < 16 ? len : 16), &one);
+      char tmp[12000];  // includes a text UID/GID map; only returned bytes need writable guest memory
+      size_t cap = user_map ? sizeof tmp : 16;
+      proc_dump_read(h, (uint64_t)off, tmp, (size_t)(len < cap ? len : cap), &one);
       if (one > 0 && user_write(m, base, tmp, (size_t)one)) one = -EFAULT;
     } else {
       char tmp[66];  // proc_dump_write parses at most these bytes, even for a longer write
@@ -161,8 +183,13 @@ static int magic_link(const char *g) {  // /proc/<pid>/{exe,cwd,root}, /proc/<pi
 }
 static int resolve_walk(const char *dir, const char *path, uint64_t res, int nofollow_last, char *out, size_t n) {
   const char *top = sys_rooted() ? dkl_groot : "/";
-  char rest[8192], cur[4096], R[4096];
+  char rest[8192], cur[4096], R[4096], detached[80] = "";
   strlcpy(R, dir, sizeof R);
+  if (gm_detached_path(dir) && (path[0] != '/' || (res & 16))) {
+    size_t k = strcspn(dir + 1, "/") + 1;
+    if (k >= sizeof detached) return -36;
+    memcpy(detached, dir, k); detached[k] = 0;
+  }
   int beneath = (res & 8) != 0, inroot = (res & 16) != 0, links = 0, cls = mnt_class(dir);
   if (path[0] == '/' && beneath) return -18;  // (EXDEV)
   strlcpy(cur, path[0] == '/' && !inroot ? top : dir, sizeof cur);
@@ -181,17 +208,18 @@ static int resolve_walk(const char *dir, const char *path, uint64_t res, int nof
     while (*p == '/') p++;
     char actual[4096];
     int last = !*p, bad = gm_path(cur, actual, 0);
-    if (!bad) bad = perm_search(actual, 0);  // (a directory, and searchable: the open looks at the resolved path alone)
+    if (!bad) bad = perm_search_mapped(actual, 0, cur);  // (a directory, and searchable: the open looks at the resolved path alone)
     if (bad) return bad;
     if (!strcmp(name, ".")) continue;
     if (!strcmp(name, "..")) {
       if ((beneath || inroot) && !strcmp(cur, R)) { if (beneath) return -18; continue; }
-      if (!strcmp(cur, top)) continue;
+      if (!strcmp(cur, top) || !strcmp(cur, detached)) continue;
       char *s = strrchr(cur, '/');
       if (s && s != cur) *s = 0; else strlcpy(cur, "/", sizeof cur);
     } else {
       char next[4096];
       if (snprintf(next, sizeof next, "%s%s%s", cur, strcmp(cur, "/") ? "/" : "", name) >= (int)sizeof next) return -36;
+      if (gm_detached_path(next) && (!*detached || strncmp(next, detached, strlen(detached)))) return -2;
       if ((bad = gm_path(next, actual, 0))) return bad;
       if (magic_link(actual) && !(last && nofollow_last)) {
         if (res & 2) return -40;   // (ELOOP)
@@ -200,13 +228,14 @@ static int resolve_walk(const char *dir, const char *path, uint64_t res, int nof
         char lt[4096];
         int64_t l = sys_guest_readlink(actual, lt, sizeof lt - 1);
         if (l >= 0 && !(last && nofollow_last)) {
-          if (res & 4) return -40;
+          if ((res & 4) || (gm_flags(next) & 0x200000)) return -40;
           if (++links > 40) return -40;
-          if (last && (bad = perm_link(actual, 0))) return bad;
+          if (last && (bad = perm_link_mapped(actual, 0, next))) return bad;
           lt[l] = 0;
           if (lt[0] == '/') {
             if (beneath) return -18;
             strlcpy(cur, inroot ? R : top, sizeof cur);
+            if (!inroot) detached[0] = 0;
           }
           char more[8192];
           if (snprintf(more, sizeof more, "%s/%s", lt, p) >= (int)sizeof more) return -36;
@@ -779,7 +808,7 @@ static int change_directory(vtask_t *t, int nr, const uint64_t *a) {
     pthread_mutex_unlock(&proc_lock);
     if (hf < 0) return -9;
     struct stat st;
-    r = sys_fd_path(hf, h) < 0 || sys_fd_fstat(hf, &st) ? -9 : !S_ISDIR(st.st_mode) ? -20 : perm_chdir(NULL, hf);
+    r = sys_fd_path(hf, h) < 0 || sys_fd_fstat(hf, &st) ? -9 : !S_ISDIR(st.st_mode) ? -20 : perm_chdir_mapped(NULL, hf, NULL);
     if (!r) sys_fd_place(hf, h, g, sizeof g);
     pthread_mutex_lock(&proc_lock); href_put(hf); pthread_mutex_unlock(&proc_lock);
     if (r) return r;
@@ -788,7 +817,7 @@ static int change_directory(vtask_t *t, int nr, const uint64_t *a) {
     if ((r = user_str(t->mm, a[0], path, sizeof path))) return r;
     int mounted = gm_active();
     if ((sys_rooted() || mounted) && ((r = sys_chroot_path(-100, path, 1, 0, g)) || (r = gm_path(g, path, 0)))) return r;
-    if ((r = perm_chdir(path, -1)) || (r = sys_chdir_path(path, h, mounted ? canon : g))) return r;
+    if ((r = perm_chdir_mapped(path, -1, mounted ? g : NULL)) || (r = sys_chdir_path(path, h, mounted ? canon : g))) return r;
     if (mounted) {
       size_t n = strlen(g);
       while (n > 1 && g[n - 1] == '/') g[--n] = 0;
@@ -1030,7 +1059,8 @@ int vm_syscall(vtask_t *t) {
       if (file) {  // keep the file (including a PRIME reader) pinned until the VMA owns its backing
         pthread_mutex_lock(&proc_lock);
         fd = fd_host(p, fd);
-        if (fd >= 0 && fd < HREF_MAX && hopath[fd]) fd = -1;  // (an O_PATH descriptor: EBADF)
+        if (proc_dump_user_map(fd)) { pthread_mutex_unlock(&proc_lock); r = -ENODEV; break; }
+        if (fd >= 0 && fd < HREF_MAX && (hopath[fd] || gm_context_fd(fd))) fd = -1;  // (an O_PATH or fscontext descriptor: EBADF)
         href_get(fd);
         pthread_mutex_unlock(&proc_lock);
         if (fd < 0) { r = -9; break; }
@@ -1562,7 +1592,7 @@ int vm_syscall(vtask_t *t) {
       r = user_write(m, a[2], out, sizeof out) ? -EFAULT : 0;
       break;
     }
-    case 53: sys_nofollow = 0; goto through;  // fchmodat
+    case 53: a[3] = 0; sys_nofollow = 0; goto through;  // fchmodat has no AT_EMPTY_PATH flags
     case 437: {  // openat2: struct open_how's checks as Linux's (its size, flags, mode, resolve), then openat; of
       // resolve's restrictions RESOLVE_BENEATH (no absolute path, no "..": EXDEV), RESOLVE_IN_ROOT (an absolute path
       // taken from the directory) and RESOLVE_NO_SYMLINKS (for the last component: O_NOFOLLOW) are kept
@@ -1759,6 +1789,34 @@ int vm_syscall(vtask_t *t) {
     case 39: case 40:  // umount2, mount
       r = gm_mount(nr, a);
       break;
+    case 428: case 429: case 430: case 431: case 432: case 433: case 442: {
+      uint64_t args[6]; memcpy(args, a, sizeof args);
+      int pinned[2], npin = 0, bad_aux = 0;
+      if (nr != 430) {
+        pthread_mutex_lock(&proc_lock);
+        int set_fd = nr == 431 && (unsigned)args[1] == 5 && (int)args[4] >= 0;
+        int which[2] = {0, set_fd ? 4 : 2}, count = nr == 429 || set_fd ? 2 : 1;
+        for (int i = 0; i < count; i++) {
+          int k = which[i], fd = (int)args[k];
+          if (fd == -100 && nr != 431 && nr != 432) continue;
+          int h = fd_host(p, fd);
+          if (h >= 0) { href_get(h); pinned[npin++] = h; }
+          else if (k == 4) bad_aux = 1;
+          args[k] = (uint64_t)(int64_t)h;
+        }
+        pthread_mutex_unlock(&proc_lock);
+      }
+      r = bad_aux && args[2] && !args[3] ? -EBADF : gm_mount_api(nr, args);
+      pthread_mutex_lock(&proc_lock);
+      while (npin) href_put(pinned[--npin]);
+      if (r >= 0 && (nr == 428 || nr == 430 || nr == 432 || nr == 433)) {
+        int h = (int)r;
+        r = fd_adopt(p, h, 0);
+        if (r >= 0 && (nr == 428 || nr == 432)) hopath[h] = 010000000;
+      }
+      pthread_mutex_unlock(&proc_lock);
+      break;
+    }
     case 41: case 49: case 50: case 51:
       r = change_directory(t, nr, a);
       break;
@@ -2018,16 +2076,17 @@ int vm_syscall(vtask_t *t) {
       if (__atomic_load_n(&proc_dump_fds, __ATOMIC_RELAXED)) {
         pthread_mutex_lock(&proc_lock);
         int h = fd_host(p, (int)a[0]), handled = h >= 0 && h < HREF_MAX && proc_dump_fd[h];
-        if (handled) r = dump_io(m, h, nr, a);
+        if (handled) r = hopath[h] ? -EBADF : dump_io(m, h, nr, a);
         pthread_mutex_unlock(&proc_lock);
         if (handled) break;
       }
       goto through;
     case 46: case 47:  // ftruncate, fallocate of a kernfs control file
-      if (vm_cgroup_fd(t, (int)a[0])) { r = -EINVAL; break; }
+      if (vm_cgroup_fd(t, (int)a[0]) || user_map_fd(t, (int)a[0])) { r = -EINVAL; break; }
       goto through;
     case 71: case 76: case 285:  // sendfile, splice, copy_file_range from one of vm_mem_io's
-      if (vm_mem_source(t, (int)a[nr == 71 ? 1 : 0]) || vm_cgroup_fd(t, (int)a[nr == 71 ? 0 : 2])) { r = -EINVAL; break; }
+      if (vm_mem_source(t, (int)a[nr == 71 ? 1 : 0]) || vm_cgroup_fd(t, (int)a[nr == 71 ? 0 : 2]) ||
+          user_map_fd(t, (int)a[nr == 71 ? 1 : 0]) || user_map_fd(t, (int)a[nr == 71 ? 0 : 2])) { r = -EINVAL; break; }
       goto through;
     case 209:  // getsockopt(SOL_SOCKET, SO_PEERCRED): the peer's credentials as dockless noted them (vm/peercred.c)
       if (a[1] == 1 && a[2] == 17) {
@@ -2071,6 +2130,7 @@ int vm_syscall(vtask_t *t) {
           if (h < 0) bad = 1;
           // (an O_PATH descriptor: EBADF but where Linux's fdget_raw takes it; an image's file's, sys/vfd.c's)
           else if (h < HREF_MAX && hopath[h] && !opath_takes(nr, a)) bad = 1;
+          else if (gm_context_fd(h) && nr != 80 && nr != 25 && nr != 63) bad = 1;
           else if (npin < 6) { href_get(h); pinned[npin++] = h; }  // a close on another thread must not free the number mid-call
           if (h >= 0 && h < HREF_MAX && hfull[h] && (k == 0 ? nr == 64 || nr == 66 || nr == 68 || nr == 70 || nr == 287 || nr == 71 : k == 2 && nr == 76)) full = h + 1;
           a[k] = (uint64_t)(int64_t)h;
@@ -2084,6 +2144,11 @@ int vm_syscall(vtask_t *t) {
       // poll gets dockless's own copy with host fds (pinned): nothing another thread writes to guest
       // memory reaches the host call
       struct pollfd hpf_s[1024], *hpf = hpf_s; int npfd = 0;
+      if (nr == 63 && gm_context_fd((int)a[0])) {
+        pthread_mutex_lock(&proc_lock); while (npin) href_put(pinned[--npin]); pthread_mutex_unlock(&proc_lock);
+        r = -61;  // No messages in the context log.
+        break;
+      }
       if (nr == 73) {
         // its timeout read once: the one waited for and the one what is left of is written back from
         sys_poll_timed = 1;

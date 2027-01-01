@@ -5,6 +5,7 @@
 // socket's address, /proc's links) has the root taken off again. The same walk resolves dynamic guest
 // mounts, where the path visible to the caller can differ from the path in the backing filesystem.
 #include "sys.h"
+#include "guestoverlay.h"
 
 __thread const char *dkl_groot;  // the current process's root, a canonical guest path; "" or NULL the container's own
 
@@ -60,20 +61,25 @@ static int mounted_link(const char *actual, char *out) {
   if (!gm_active() || !strstr(actual, "/fd/") || proc_path(actual, link, 1) || strncmp(link, "/dev/fd/", 8)) return 0;
   int h = atoi(link + 8);
   unsigned id = gm_fd(h, 1);
-  if (!vfd_is(h)) return 0;  // the host descriptor itself is the stable reference, even after rename
-  if (!id || sys_fd_guest(h, place, sizeof place) || place[0] != '/' || gm_id(place) != (int)id) return 0;
+  // Reopen through an overlay's merged name or the retained ID map, never through an
+  // unrelated physical backing path whose permissions and reported owners would differ.
+  struct guest_idmap *map = gm_idmap_fd_get(h);
+  int mapped = map != NULL;
+  guest_idmap_put(map);
+  if (!vfd_is(h) && !go_fd(h) && !mapped) return 0;
+  if (!id || sys_fd_guest(h, place, sizeof place) || place[0] != '/' || gm_id(place) != (int)id) return mapped ? -116 : 0;
   uint64_t view = gm_proc_view;
   int same = !gm_path(place, back, 0) && sys_same_file(h, back);
   gm_proc_view = view;
   if (same) strcpy(out, place);
-  return same;
+  return !same && mapped ? -116 : same;
 }
 
 // path, as a call of the rooted process names it from dirfd (a host fd, or -100), in the container's tree: 0 or
 // -errno. follow: 1 the last link followed, 0 not (one with a slash after it is), -1 never (a call that makes or
 // removes the entry itself). real: searched as access asks, by the real ids.
 int sys_chroot_path(int dirfd, const char *path, int follow, int real, char out[4096]) {
-  char cur[4096], rest[8192], actual[4096];
+  char cur[4096], rest[8192], actual[4096], detached[80] = "";
   const char *top = sys_rooted() ? dkl_groot : "/";
   size_t n = strlen(path);
   if (n >= 4096) return -36;
@@ -81,7 +87,19 @@ int sys_chroot_path(int dirfd, const char *path, int follow, int real, char out[
   int entry = follow < 0, trail = path[n - 1] == '/', links = 0, r;
   if (entry && strspn(path, "/") == n) { strcpy(out, "/"); return 0; }  // (the root itself, made or removed: refused as the container's is)
   if (path[0] == '/') strlcpy(cur, top, sizeof cur);
-  else if (start_of(dirfd, cur, sizeof cur)) { memcpy(out, path, n + 1); return 0; }
+  else if (start_of(dirfd, cur, sizeof cur)) {
+    if (go_fd(dirfd)) return -20;
+    memcpy(out, path, n + 1); return 0;
+  } else if (gm_fd(dirfd, 1) && (int)gm_fd(dirfd, 1) != gm_id(cur)) {
+    // A lazy detach or overmount must never redirect a relative mutation into the
+    // newly visible directory. A namespace clone can retain the same backing directory.
+    if (gm_path(cur, actual, 0) || !sys_same_file(dirfd, actual)) return -116;
+  }
+  if (gm_detached_path(cur)) {
+    size_t k = strcspn(cur + 1, "/") + 1;
+    if (k >= sizeof detached) return -36;
+    memcpy(detached, cur, k); detached[k] = 0;
+  }
   char key[WC_LEN];
   uint32_t gen = sys_perm_gen();  // (before the walk: a change during it leaves an old one)
   uint64_t who = perm_who(real);
@@ -104,31 +122,35 @@ int sys_chroot_path(int dirfd, const char *path, int follow, int real, char out[
     while (*after == '/') after++;
     int last = !*after;
     if (k > 255) return -36;
-    if ((r = gm_path(cur, actual, 0)) || (r = perm_search(actual, real))) return r;  // (a directory, and searchable)
+    if ((r = gm_path(cur, actual, 0)) || (r = perm_search_mapped(actual, real, cur))) return r;  // (a directory, and searchable)
     if (snprintf(next, sizeof next, "%s/%.*s", strcmp(cur, "/") ? cur : "", (int)k, p) >= (int)sizeof next) return -36;
     int dots = k == 1 && p[0] == '.' ? 1 : k == 2 && p[0] == '.' && p[1] == '.' ? 2 : 0;
     if (dots && last && entry) { strcpy(out, next); return 0; }  // (refused by its name: rmdir's EINVAL, unlink's EISDIR)
     p += k;
-    if (dots == 2 && strcmp(cur, top)) parent(cur);
+    if (dots == 2 && strcmp(cur, top) && strcmp(cur, detached)) parent(cur);
     if (dots) continue;
     // (a process's links in /proc are to files, not to names; the last one is the call's to follow)
+    if (gm_detached_path(next) && (!*detached || !below(next, detached))) return -2;
     if ((r = gm_path(next, actual, 0))) return r;
     int proc = !strncmp(actual, "/proc/", 6);
     through |= proc;
     if (last && (entry || (!follow && !trail))) { strcpy(cur, next); break; }
     if (last && proc) {
-      if (!mounted_link(actual, cur)) strcpy(cur, next);
+      int found = mounted_link(actual, cur);
+      if (found < 0) return found;
+      if (!found) strcpy(cur, next);
       break;
     }
     char t[4096];
     int64_t tl = sys_guest_readlink(actual, t, sizeof t - 1);
     if (tl < 0) { strcpy(cur, next); continue; }  // (not there: the next name's search says so, or the call)
     t[tl] = 0;
+    if (gm_flags(next) & 0x200000) return -40;  // MOUNT_ATTR_NOSYMFOLLOW
     if (++links > 40) return -40;
-    if (last && (r = perm_link(actual, real))) return r;
+    if (last && (r = perm_link_mapped(actual, real, next))) return r;
     if (last && tl && t[tl - 1] == '/') trail = 1;  // (what the link names is to be a directory)
     if (proc && t[0] == '/') { strlcpy(cur, t, sizeof cur); continue; }
-    if (t[0] == '/') strlcpy(cur, top, sizeof cur);
+    if (t[0] == '/') { strlcpy(cur, top, sizeof cur); detached[0] = 0; }
     char more[8192];
     if (snprintf(more, sizeof more, "%s%s", t, p) >= (int)sizeof more) return -36;
     memcpy(rest, more, strlen(more) + 1);

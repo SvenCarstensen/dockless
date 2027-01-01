@@ -35,6 +35,9 @@ suite includes real Buildx Rego policies for source metadata and HTTP/HTTPS prox
 
 `make test-buildkit-native` runs the Buildx suite and exercises the
 [container driver](docs/buildkit-native.md) with the stock BuildKit image.
+It checks OverlayFS snapshot selection and layer changes across image export
+and import. Guest probes on ARM64 and x86-64 cover nested overlays, metadata
+copy-up, mount propagation, ID maps and the mount descriptor API.
 It needs Zig for static Linux test binaries and Docker Hub access for images
 that are missing from the test store. The daemon runs in the regular engine.
 

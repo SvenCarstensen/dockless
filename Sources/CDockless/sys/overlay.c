@@ -639,10 +639,13 @@ static void ov_proc_link(char *path, int follow) {
 static int ov_dev_fd(char *path, int follow, struct ovr *o) {
   size_t at = !strncmp(path, "/dev/fd/", 8) ? 8 : !strncmp(path, "/proc/self/fd/", 14) ? 14 : 0;
   if (!at) {
-    // A numeric /proc/<pid>/fd directory (including an open dirfd of it) also
-    // resolves directly to a virtual descriptor when it holds one.
-    const char *fd = !strncmp(path, "/proc/", 6) ? strstr(path + 6, "/fd/") : NULL;
-    if (!follow || !fd || !fd[4] || fd[4 + strspn(fd + 4, "0123456789")]) return 0;
+    // A process's executable and numeric fd links can hold a virtual image
+    // descriptor. Follow that object even if the original name has changed.
+    if (!follow || strncmp(path, "/proc/", 6)) return 0;
+    const char *fd = strstr(path + 6, "/fd/");
+    if (fd) {
+      if (!fd[4] || fd[4 + strspn(fd + 4, "0123456789")]) return 0;
+    } else if (strcmp(strrchr(path, '/'), "/exe")) return 0;
     char host[4096];
     if (proc_path(path, host, 1) || strncmp(host, "/dev/fd/", 8)) return 0;
     return vfd_entry(atoi(host + 8), o);
@@ -905,7 +908,6 @@ int ov_at(int dirfd, const char *guest, int follow, struct ovr *o) {
 // group-executable set-group-ID file of a group the caller is not in losing that bit, unless CAP_FSETID)
 mode_t ov_umask = 022;
 static int parent_up(const char *c, size_t n);
-static void ov_unwhite(const char *c, size_t n);
 static int ov_still(const struct ovr *h);
 static int ns_create_at(struct ovr *o, uint32_t mode, uint64_t rdev, const char *target, uint64_t data, char *hp, uint64_t *ino) {
   if (o->where) return -17;
@@ -916,18 +918,22 @@ static int ns_create_at(struct ovr *o, uint32_t mode, uint64_t rdev, const char 
   while (pl && o->canon[pl - 1] != '/') pl--;
   if (up_get(o->canon, pl > 1 ? pl - 1 : 1, &ps) != 1) return -2;
   if (!S_ISDIR(ps.st_mode)) return -20;
-  ov_unwhite(o->canon, o->cl);
+  // ns_make replaces a whiteout in its transaction. Removing it here would
+  // reveal the image entry if ID translation or publication failed.
   pthread_mutex_lock(&dkl_ids_mu);
   uint32_t u = fsuid, g = fsgid, ng = IDS->ngroups, groups[DKL_NGROUPS];
   memcpy(groups, IDS->groups, ng * sizeof *groups);
   pthread_mutex_unlock(&dkl_ids_mu);
+  uint32_t own = g;
+  if ((r = idmap_creator_ids(&u, &g))) return r;
   if (!S_ISLNK(mode)) mode = (mode & S_IFMT) | (mode & 07777 & ~(uint32_t)__atomic_load_n(guest_umask(), __ATOMIC_RELAXED));
   else mode = S_IFLNK | 0777;
   if ((ps.st_mode & S_ISGID) && !S_ISLNK(mode)) {
-    uint32_t own = g;
     g = ps.st_gid;
-    int member = g == own;
-    for (uint32_t k = 0; k < ng && !member; k++) member = groups[k] == g;
+    uint32_t visible = guest_idmap_to_vfs(sys_active_idmap, g, 1);
+    if (visible == UINT32_MAX) return -75;
+    int member = visible == own;
+    for (uint32_t k = 0; k < ng && !member; k++) member = groups[k] == visible;
     if (S_ISDIR(mode)) mode |= S_ISGID;
     else if ((mode & (S_ISGID | S_IXGRP)) == (S_ISGID | S_IXGRP) && !member && !dkl_cap(CAPS, CAP_FSETID)) mode &= ~(uint32_t)S_ISGID;
   }
@@ -970,10 +976,12 @@ int ov_ns_sock_bound(void) {  // 0: not the name store's (a mount's: the caller'
   if (!ns_sock_id) return 0;
   uint64_t id = ns_sock_id;
   ns_sock_id = 0;
-  if (ns_create_at(&ns_sock_o, S_IFSOCK | 0777, 0, NULL, id, NULL, NULL)) {
+  int r = ns_create_at(&ns_sock_o, S_IFSOCK | 0777, 0, NULL, id, NULL, NULL);
+  if (r) {
     char h[1200];
     ns_data_path(ov_nsp(ns_sock_o.canon, ns_sock_o.cl), id, h, sizeof h);
     unlink(h);
+    return r == -17 ? -98 : r;  // another socket or file took the name before publication
   }
   return 1;
 }

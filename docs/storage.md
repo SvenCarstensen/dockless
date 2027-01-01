@@ -269,6 +269,72 @@ starts over from the lookup, permissions included: `O_CREAT` alone opens the fil
 one again if it has gone, `O_EXCL` gives `EEXIST` for one that is there, and an open without `O_CREAT`
 gives `ENOENT` only when the name is missing. The host file of a name found is never created by an open.
 
+### Guest OverlayFS
+
+A privileged program in a container can mount an overlay over directories it can
+already reach. This is how the [BuildKit container driver](buildkit-native.md)
+assembles a snapshot to run the next command in a Dockerfile. The backing
+directories can be in the container's filesystem, a volume or a guest tmpfs.
+Both `mount` and the [descriptor API](architecture.md#guest-mount-descriptors)
+use [guestoverlay.c](../Sources/CDockless/sys/guestoverlay.c).
+
+* `lowerdir` lists directories in decreasing priority, separated by colons.
+  `fsconfig` can also append individual directories with `lowerdir+`. An overlay
+  with only lower layers is read-only. To write, provide both `upperdir` and
+  `workdir` on the same writable filesystem and mount. Keep them separate from
+  each other and from the lower directories.
+* A lookup searches each component in priority order. A non-directory entry,
+  whiteout or opaque directory cuts off lower layers at that point. Directory
+  reads merge the names, hiding whiteouts and reporting each name once.
+  `statfs` and `fstatfs` identify the mounted filesystem as OverlayFS.
+* A write copies the selected lower file and its metadata into the upper
+  directory, creating missing parent directories as needed.
+  [layerio.c](../Sources/CDockless/sys/layerio.c) stages copies in the work
+  directory and publishes them by rename. Deletion leaves a whiteout where
+  the name would otherwise reappear. A directory created over a whiteout is
+  opaque so that old children stay hidden. The markers persist across unmount
+  and remount. With `userxattr` the engine reads and writes markers under
+  `user.overlay.` instead of `trusted.overlay.`. Both control prefixes are
+  private in the merged view. A character device with device number 0:0
+  marks a whiteout in either mode.
+* A bind mount or cloned mount namespace retains the same overlay. A different
+  upper directory and work directory can share the same lower layers. Use a
+  single writer for a given upper and work pair across container engines.
+* A lower directory can be a merged directory from another guest overlay.
+  Each layer holds a reference to the inner mount, even after a lazy unmount.
+  The stack can contain up to four overlays. Escape a control attribute
+  intended for the next overlay with one extra `overlay.` prefix per level.
+  Upper and work directories must be ordinary writable directories. An
+  [ID-mapped mount](idmapped-mounts.md) cannot serve as a backing layer.
+* `redirect_dir=on` permits renaming a merged or lower directory. The engine
+  moves the upper directory and records where to look for its lower children.
+  Redirects stay inside the layer. Without redirect creation, such a rename
+  returns `EXDEV`.
+* `metacopy=on` copies metadata into a sparse upper file on a permission,
+  ownership, timestamp or xattr change. Reads still use the lower data.
+  Opening for writing promotes the data into the same upper inode. If a
+  tmpfs runs out of space, the lower data remains readable and the write
+  can be retried. Reading a pending copy after remounting with `metacopy=off`
+  fails with `EIO`. Remount with `metacopy=on` to read it again.
+  Indexed hard links and copies of existing split files use full copy-up.
+  Executing a split file honors the upper mode and suppresses set-ID and
+  file capabilities. `metacopy=on` cannot be combined with `userxattr`.
+* A double colon in `lowerdir=metadata::data` starts the data-only layers.
+  `fsconfig` can append these with `datadir+`. Only redirected file data
+  comes from these layers. Their names are hidden in the merged directory.
+* `index=on` keeps a hard link under `workdir/index` for each copied-up
+  lower hard-link group. That link can affect the link count and lifetime.
+  The engine verifies the upper and ordered lower directory identities
+  before reusing the index. `xino=on` encodes the backing device in the
+  high bits of inode numbers when they fit.
+
+Keep the backing directories in place while mounted. The engine resolves their
+guest paths and verifies their identities. An open file may retain its lower
+contents after copy-up. A descriptor mutation can return `ESTALE` if the
+visible name has changed identity. Export handles are unsupported. The engine
+accepts `volatile` and `xino=auto` with its usual backing-store durability
+and inode numbering.
+
 ### Containers and build stages
 
 The engine runs in the root's host directory. Its working directory has no host path, so the

@@ -149,7 +149,7 @@ struct mm {
   size_t ntables, cap_tables;
   uint64_t table_next;   // next free 4 KB in the last table chunk (0: none)
   int users;
-  struct exec_file { int fd; unsigned refs; } *execfile;  // a memfd executable retained for /proc/<pid>/exe
+  struct exec_file { int fd; unsigned refs; } *execfile;  // a memfd or image executable retained for /proc/<pid>/exe
   int tlb_dirty;         // changes by a non-task thread or an exiting task: the next to go in flushes
   int lock_future;       // mlockall's MCL_FUTURE: its new areas locked (none after a fork or an exec)
   int lock_onfault;      // MCL_ONFAULT with MCL_FUTURE: charge them but let the program fault them in
@@ -223,7 +223,7 @@ struct guest_fs {
   char hroot[4096];
   uint64_t rename_serial;
 };
-struct guest_nsset { struct guest_namespace *mnt, *uts, *ipc, *pid_children; };
+struct guest_nsset { struct guest_namespace *mnt, *uts, *ipc, *pid_children, *user; };
 typedef struct vtask {
   int tid;
   unsigned mport;      // its host thread's Mach port, once it runs: its CPU time (vm/cputime.c)
@@ -640,6 +640,7 @@ const char *proc_root_rel(const char *path);  // a host path under /proc's direc
 int proc_under_root(int h);  // h is a directory of /proc's
 int proc_dump_read(int h, uint64_t off, char *buf, size_t n, int64_t *r);
 int proc_dump_write(int h, const char *buf, size_t n, int64_t *r);
+int proc_dump_user_map(int h);
 // SO_PEERCRED (vm/peercred.c): a unix socket end's process and its peer's, noted as they are made so
 void peercred_made(int h, proc_t *p, int pair);
 void peercred_bound(int h, proc_t *p, const void *addr, uint64_t len);
@@ -917,6 +918,10 @@ int vm_ns_ioctl(mm_t *m, int h, uint32_t req, uint64_t arg, int64_t *res, int *i
 int guest_clone_flags(vtask_t *t, uint64_t flags);
 int guest_namespaces_prepare_locked(vtask_t *t, uint64_t flags, struct guest_nsset *out);
 void guest_namespaces_drop_locked(struct guest_nsset *set);
+void guest_userns_restrict(vtask_t *t);
+int guest_user_map_text_locked(vtask_t *t, int kind, char *out, size_t size);
+int guest_user_map_write_locked(vtask_t *t, int kind, const char *text, size_t size);
+enum { USER_UID_MAP, USER_GID_MAP, USER_SETGROUPS };
 int guest_namespace_file_locked(const char *dir, vtask_t *t, proc_t *p, const char *kind, uint32_t type, char *file, ino_t *ino, int hold, int for_children);
 void guest_ns_lookup_done_locked(vtask_t *t);
 void guest_ns_fd_open_locked(int h);

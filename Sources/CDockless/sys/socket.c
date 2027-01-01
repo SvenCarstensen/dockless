@@ -1,5 +1,6 @@
 // Socket addresses, options and messages between Linux and Darwin, SCM_RIGHTS included.
 #include "sys.h"
+#include "guestoverlay.h"
 #include <net/if.h>
 #include <dockless_testing.h>
 
@@ -18,6 +19,16 @@ static __thread char sun_full[4096];
 static struct sun_name { char name[104], *host; } *sun_names;
 static int nsun, sun_next;
 static pthread_mutex_t sun_mu = PTHREAD_MUTEX_INITIALIZER;
+// A name store publishes a pathname socket after host bind. The lookup and publication
+// must be serialized against another pathname binder in this engine. Take this before
+// any guest overlay lookup/lock, and release after go_bound has finished.
+static pthread_mutex_t pathname_bind_mu = PTHREAD_MUTEX_INITIALIZER;
+void socket_bind_done(struct socket_binding *binding) {
+  if (binding->locked) {
+    binding->locked = 0;
+    pthread_mutex_unlock(&pathname_bind_mu);
+  }
+}
 void sun_done(void) {
   if (sun_dirfd < 0) return;
   __pthread_fchdir(-1);
@@ -76,19 +87,28 @@ static void sun_name(const char *host, const char *base, char *out) {
 out:
   pthread_mutex_unlock(&sun_mu);
 }
-static int sun_short(const char *host, struct sockaddr_un *u) {
+static int sun_short(const char *host, struct sockaddr_un *u, struct socket_binding *binding) {
   const char *slash = strrchr(host, '/');
   if (!slash || strlen(slash + 1) >= sizeof u->sun_path || slash - host >= 4096) return -36;
   char dir[4096];
   memcpy(dir, host, (size_t)(slash - host));
   dir[slash - host] = 0;
-  int fd = open(dir[0] ? dir : "/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  int mapped = binding && binding->idmap;
+  int fd = open(dir[0] ? dir : "/", O_RDONLY | O_DIRECTORY | O_CLOEXEC | (mapped ? O_NOFOLLOW_ANY : 0));
   if (fd < 0) return -(int)lerr(errno);
+  if (mapped) {
+    struct stat st;
+    struct lstat l;
+    if (fstat(fd, &st)) { int r = -lerr(errno); close(fd); return r; }
+    stat_d2l(&st, &l, NULL, fd);
+    if (l.dev != binding->parent_dev || l.ino != binding->parent_ino) { close(fd); return -116; }
+  }
   sun_done();
   if (__pthread_fchdir(fd)) { close(fd); return -36; }
   sun_dirfd = fd;
   strlcpy(sun_full, host, sizeof sun_full);
   sun_name(host, slash + 1, u->sun_path);
+  if (mapped) binding->pinned_path = 1;
   return 0;
 }
 
@@ -407,7 +427,28 @@ static socklen_t abs_name(const char *path, uint8_t *la) {
 }
 
 
-static int64_t sockaddr_l2d_mode(const void *la, socklen_t len, struct sockaddr_storage *ss, socklen_t *dl, int binding) {
+// Use the path-argument mount lookup to obtain the translated path and its mount ID together.
+// A pin prevents read-only transitions and detached ID-map assignment while the socket is published.
+static int bind_guest_path(char path[4096], struct socket_binding *binding) {
+  sys_args_t args = {0};
+  uint64_t x[6] = {0};
+  strcpy(args.names[0], path);
+  int r = gm_args(&args, 34, x);  // mkdirat's entry-creation lookup, without dispatching it
+  if (r) return r;
+  if (args.mount_id) {
+    if ((r = gm_open_begin(&binding->mount, args.mount_id, -1, 3))) return r;
+    binding->idmap = gm_idmap_mount_get(args.mount_id);
+    // A lazy detach may remove the entry even while an operation holds it. Never
+    // publish with a raw or missing map if the logical path moved to another mount.
+    if (gm_id(path) != (int)args.mount_id) return -116;
+  }
+  if (args.overlay) strcpy(path, args.overlay[0]);
+  else strcpy(path, args.names[0]);
+  if (binding->idmap && (r = perm_bind_mapped(path, binding))) return r;
+  return go_source(path) ? go_bind(path) : 0;
+}
+static int64_t sockaddr_l2d_mode(const void *la, socklen_t len, struct sockaddr_storage *ss, socklen_t *dl,
+                                struct socket_binding *binding) {
   // the address copied once, zeros after it: a path is the bytes len gives, ended there as Linux ends it
   // (not read on as a string past them), and another thread changing it meanwhile changes nothing here
   _Alignas(8) uint8_t own[sizeof(struct sockaddr_storage) + 1] = {0};
@@ -425,20 +466,35 @@ static int64_t sockaddr_l2d_mode(const void *la, socklen_t len, struct sockaddr_
     char host[4096];
     const char *p = (const char *)la + 2;
     if (p[0]) {
+      if (binding) {
+        pthread_mutex_lock(&pathname_bind_mu);
+        binding->locked = 1;
+      }
       char rp[4096];
       if (sys_rooted() || gm_active()) {
         int e = sys_chroot_path(-100, p, 0, 0, rp);
         if (e) return e;
-        if (binding && (gm_flags(rp) & GM_RDONLY)) return -30;
-        if ((e = gm_path(rp, rp, 0))) return e;
+        if (binding) {
+          if ((e = bind_guest_path(rp, binding))) return e;
+        } else {
+          if ((e = gm_raw(rp, rp, 0))) return e;
+          if (go_source(rp) && (e = go_path(rp))) return e;
+        }
         p = rp;
       }
+      if (binding && sys_ns_on()) {
+        struct lstat existing;
+        int e = sys_stat_at(-100, p, 0x100, &existing, NULL);
+        if (!e) return -98;  // a preceding pathname binder already published this name
+        if (e != -2) return e;
+      }
       int e = sys_ns_on() ? ov_ns_sock(p, host) : 1;  // (a name store's: its socket's host object)
+      int mapped_host = e == 1 && binding && binding->idmap;
       if (e == 1) e = sys_resolve_w(p, host, 0);  // (bind makes the socket's file)
       if (e) return e;  // (the caller passes it on: nothing was written to host)
       struct sockaddr_un *u = (void *)ss;
-      if (strlcpy(u->sun_path, host, sizeof u->sun_path) >= sizeof u->sun_path) {
-        int e = sun_short(host, u);
+      if (mapped_host || strlcpy(u->sun_path, host, sizeof u->sun_path) >= sizeof u->sun_path) {
+        e = sun_short(host, u, mapped_host ? binding : NULL);
         if (e) return e;
       }
       len = sizeof *u; u->sun_len = len;
@@ -460,10 +516,10 @@ static int64_t sockaddr_l2d_mode(const void *la, socklen_t len, struct sockaddr_
   return 0;
 }
 int64_t sockaddr_l2d(const void *la, socklen_t len, struct sockaddr_storage *ss, socklen_t *dl) {
-  return sockaddr_l2d_mode(la, len, ss, dl, 0);
+  return sockaddr_l2d_mode(la, len, ss, dl, NULL);
 }
-int64_t sockaddr_bind_l2d(const void *la, socklen_t len, struct sockaddr_storage *ss, socklen_t *dl) {
-  return sockaddr_l2d_mode(la, len, ss, dl, 1);
+int64_t sockaddr_bind_l2d(const void *la, socklen_t len, struct sockaddr_storage *ss, socklen_t *dl, struct socket_binding *binding) {
+  return sockaddr_l2d_mode(la, len, ss, dl, binding);
 }
 void sockaddr_d2l(struct sockaddr_storage *ss, socklen_t dl, void *la, uint32_t *llen) {
   if (!la || !llen) return;

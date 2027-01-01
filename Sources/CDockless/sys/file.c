@@ -1,5 +1,6 @@
 // Directory listings, splice, ioctls on files (a terminal's are vm/tty.c's), and closing an fd.
 #include "sys.h"
+#include "guestoverlay.h"
 #include <libproc.h>
 
 // Darwin gives the ends of an anonymous pipe different inodes. A named FIFO has one inode.
@@ -383,7 +384,7 @@ struct listed { uint64_t ino; long num; int type, as_read; char *name; };
 typedef struct {
   DIR *dp;
   struct listed *ent;
-  int n, at, proc_root, pts;
+  int n, at, proc_root, pts, overlay;
   dev_t dev;
   ino_t ino;
   int refs;
@@ -535,6 +536,18 @@ int64_t do_getdents64_room(int fd, char *buf, size_t n, size_t room) {
   int64_t err = 0;
   dirstream_t *ds = dir_take(fd, 1, &err);
   if (!ds) return err;
+  if (!ds->ent && gm_fd(fd, 1)) {
+    struct ov_dent *entries = NULL;
+    int count = 0, r = go_list_fd(fd, &entries, &count);
+    if (r < 0) { dir_release(ds); return r; }
+    if (!r) {
+      ds->overlay = 1;
+      int ok = listed_add(ds, ".", ds->ino, DT_DIR) && listed_add(ds, "..", ds->ino, DT_DIR);
+      for (int k = 0; ok && k < count; k++) ok = listed_add(ds, entries[k].name, entries[k].ino, entries[k].type);
+      free(entries);
+      if (!ok) { listed_free(ds); dir_release(ds); return -12; }
+    }
+  }
   DIR *dp = ds->dp;
   ino_t node = gpu_node_ino(ds->dev, ds->ino);
   size_t off = 0;
@@ -566,7 +579,8 @@ void dir_rewound(int fd) {
   dirstream_t *ds = dir_take(fd, 0, &err);
   if (!ds) return;
   rewinddir(ds->dp);
-  if (ds->ent) listed_read(ds);
+  if (ds->overlay) listed_free(ds);
+  else if (ds->ent) listed_read(ds);
   dir_release(ds);
 }
 // File leases (F_SETLEASE): the type each host fd holds, 1 + Linux's F_RDLCK or F_WRLCK, 0 for none. Kept

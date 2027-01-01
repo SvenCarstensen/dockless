@@ -1010,6 +1010,7 @@ static int memfd_guest(int h, char *out, size_t n) {
 }
 // what an fd that is no file is, as /proc's link to it says: anon_inode:[eventfd] or [timerfd] (NULL: none here)
 const char *sys_fd_anon(int h) {
+  if (gm_context_fd(h)) return "anon_inode:[fscontext]";
   if (!nefd) return NULL;
   pthread_mutex_lock(&efd_lock);
   int i = efd_index(h);

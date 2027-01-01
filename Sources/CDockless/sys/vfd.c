@@ -4,6 +4,7 @@
 // (sys/overlay.c). A call this does not answer gets a host fd in its place: the file's contents
 // copied to dockless's private directory (a directory: root's, copied up), the position kept in step.
 #include "sys.h"
+#include "guestoverlay.h"
 
 #define MAXVFD 65536
 struct vfile {
@@ -264,6 +265,16 @@ static int64_t vf_size(struct vfile *v) {
   int u = vf_upfd(v);
   return u >= 0 && !fstat(u, &st) ? (int64_t)st.st_size : (int64_t)v->e->st.size;
 }
+// An image executable may have been copied up, renamed and unlinked. Its
+// virtual descriptor still owns the open data file even after its name is gone.
+// The caller holds a reference to h while duplicating the returned descriptor.
+int sys_fd_unlinked_image(int h) {
+  struct vfile *v = vf_get(h);
+  if (!v) return h;
+  int fd = __atomic_load_n(&v->upfd, __ATOMIC_ACQUIRE);
+  struct stat st;
+  return fd >= 0 && !fstat(fd, &st) && !st.st_nlink ? fd : h;
+}
 // where the fd's bytes lie in the image's layer data, for a private mapping to map them in place
 // (vm/mm.c): the layer's data file, their offset in it and the file's size, while the file is still
 // the image's (not copied into root); -1 otherwise
@@ -477,14 +488,16 @@ static int64_t vf_lseek(struct vfile *v, int64_t off, int wh) {
   v->pos = (uint64_t)to;
   return to;
 }
-static int64_t vf_getdents(struct vfile *v, char *buf, size_t n, size_t room) {
+static int64_t vf_getdents(int fd, struct vfile *v, char *buf, size_t n, size_t room) {
   if (!v->dir) return -20;
   if (!v->list) {
     struct ov_dent *l; int k;
     char vc[4096];
-    int r = vf_canon(v, vc) ? (k = 0, l = NULL, 0) : ov_list(vc, strlen(vc), &l, &k);  // (at no path: empty, as a deleted one)
+    int r = go_list_fd(fd, &l, &k);
+    if (r == 1) r = vf_canon(v, vc) ? (k = 0, l = NULL, 0) : ov_list(vc, strlen(vc), &l, &k);  // (at no path: empty, as a deleted one)
     if (r) return r;
-    v->list = malloc((k + 2) * sizeof *l);
+    v->list = malloc(((size_t)k + 2) * sizeof *l);
+    if (!v->list) { free(l); return -12; }
     memset(&v->list[0], 0, 2 * sizeof *l);
     strcpy(v->list[0].name, "."); strcpy(v->list[1].name, "..");
     v->list[0].type = v->list[1].type = DT_DIR;
@@ -510,7 +523,9 @@ int statx_lstat(uint64_t addr, const struct lstat *l, unsigned mount_id) {
   memset(o, 0, 256);
   *(uint32_t *)(o + 0) = 0x17ff; *(uint32_t *)(o + 4) = 4096;  // STATX_BASIC_STATS | STATX_MNT_ID
   *(uint64_t *)(o + 144) = mount_id;
-  *(uint32_t *)(o + 16) = l->nlink; *(uint32_t *)(o + 20) = l->uid; *(uint32_t *)(o + 24) = l->gid;
+  uint32_t uid = l->uid, gid = l->gid;
+  idmap_export_ids(&uid, &gid);
+  *(uint32_t *)(o + 16) = l->nlink; *(uint32_t *)(o + 20) = uid; *(uint32_t *)(o + 24) = gid;
   *(uint16_t *)(o + 28) = (uint16_t)l->mode;
   *(uint64_t *)(o + 32) = l->ino; *(uint64_t *)(o + 40) = (uint64_t)l->size; *(uint64_t *)(o + 48) = (uint64_t)l->blocks;
   int64_t t[4][2] = {{l->atime, l->atime_ns}, {l->mtime, l->mtime_ns}, {l->ctime, l->ctime_ns}, {l->mtime, l->mtime_ns}};
@@ -611,10 +626,11 @@ static int vf_call(ctx_t *c, uint8_t mask) {
     }
     case 64: case 66: case 68: case 70: case 287: r = -9; break;  // EBADF: open for reading
     case 62: pthread_mutex_lock(&v->mu); r = vf_lseek(v, (int64_t)x[1], (int)x[2]); pthread_mutex_unlock(&v->mu); break;
-    case 61: pthread_mutex_lock(&v->mu); r = vf_getdents(v, c->io->flat.iov_base, c->io->size, x[2]); pthread_mutex_unlock(&v->mu); break;
+    case 61: pthread_mutex_lock(&v->mu); r = vf_getdents((int)x[0], v, c->io->flat.iov_base, c->io->size, x[2]); pthread_mutex_unlock(&v->mu); break;
     case 80: case 79: {
       struct lstat l;
       vfd_lstat((int)x[0], &l);
+      idmap_export_stat(&l);
       r = copy_to_guest(nr == 80 ? x[1] : x[2], &l, sizeof l);
       break;
     }
@@ -665,7 +681,10 @@ static int vf_call(ctx_t *c, uint8_t mask) {
       if (statfs(root, &sf)) { r = -lerr(errno); break; }
       uint64_t o[15] = {0};
       o[0] = 0xEF53; o[1] = sf.f_bsize; o[2] = sf.f_blocks; o[3] = sf.f_bfree; o[4] = sf.f_bavail; o[5] = sf.f_files; o[6] = sf.f_ffree;
-      o[8] = 255; o[9] = sf.f_bsize; r = copy_to_guest(x[1], o, sizeof o); break;
+      o[8] = 255; o[9] = sf.f_bsize;
+      if (go_fd((int)x[0])) o[0] = 0x794c7630;
+      o[10] |= gm_statfs_flags(gm_fd((int)x[0], 0), gm_fd((int)x[0], 1) != 0);
+      r = copy_to_guest(x[1], o, sizeof o); break;
     }
     case 7: case 10: case 13: case 16: {  // fsetxattr, fgetxattr, flistxattr, fremovexattr (O_PATH: EBADF)
       if (v->lflags & 010000000) { r = -9; break; }
@@ -687,7 +706,7 @@ static int vf_call(ctx_t *c, uint8_t mask) {
       if (nr == 10 || nr == 13) {
         if (ino && v->e && !gone && !strcmp(t.canon, "/") && !sys_xattr_root_own(ino)) ino = 0;  // (the root: as by its path)
         struct xsrc src = {ino ? NULL : v->e, ino, 0, NULL, -1};
-        r = sys_xattr_answer(nr == 10, &src, &t.l, x[1], x[nr == 10 ? 2 : 1], x[nr == 10 ? 3 : 2]);
+        r = sys_xattr_answer(nr == 10, go_fd((int)x[0]), &src, &t.l, x[1], x[nr == 10 ? 2 : 1], x[nr == 10 ? 3 : 2]);
         break;
       }
       if (gone) t.canon[0] = 0;
@@ -739,13 +758,57 @@ static int vf_call(ctx_t *c, uint8_t mask) {
 
 // sys_dispatch, for a call whose fd arguments (bit k of mask: x[k]) vm/ has made host fds
 static void dispatch_fds(ctx_t *c, uint8_t mask);
-void sys_dispatch_fds(ctx_t *c, uint8_t mask) {
-  int64_t denied = perm_gate(c);  // (the guest's permissions: perm.c)
-  if (denied) { c->x[0] = (uint64_t)denied; return; }
+static int fd_identity_call(ctx_t *c) {
+  const uint64_t *x = c->x;
+  switch (x[8]) {
+    case 7: case 10: case 13: case 16: case 52: case 55: case 80: return 1;
+    case 53: case 54: case 79: case 264: case 291: return c->args->path[1] && !c->args->path[1][0];
+    case 88: return !c->args->path[1];
+    default: return 0;
+  }
+}
+static int chown_ids(ctx_t *c, int backing) {
+  uint64_t *x = c->x;
+  if (x[8] != 54 && x[8] != 55) return 0;
+  unsigned start = x[8] == 54 ? 2 : 1;
+  for (int k = 0; k < 2; k++) {
+    uint32_t id = (uint32_t)x[start + k];
+    if (id == UINT32_MAX) continue;  // unchanged
+    uint32_t mapped = backing ? guest_idmap_from_vfs(sys_active_idmap, id, k) : guest_user_id_import(id, k);
+    if (mapped == UINT32_MAX) return backing ? -75 : -EINVAL;
+    x[start + k] = mapped;
+  }
+  return 0;
+}
+static void dispatch_fds_checked(ctx_t *c, uint8_t mask) {
   int nr = (int)c->x[8], moves = perm_moves(nr);
+  struct mount_entry *changing = NULL;
+  int64_t denied = gm_change_begin(&changing, c);
+  if (denied) { c->x[0] = (uint64_t)denied; return; }
+  if ((nr == 7 || nr == 10 || nr == 13 || nr == 16 || nr == 52 || nr == 55 || nr == 80 ||
+       ((nr == 53 || nr == 54 || nr == 79 || nr == 88 || nr == 291) && (!c->args->path[1] || !c->args->path[1][0]))) &&
+      gm_fd((int)c->x[0], 1) && go_metadata(c)) { gm_change_end(changing); return; }
+  denied = chown_ids(c, 0);
+  if (!denied) denied = perm_gate(c);  // (the guest's permissions: perm.c)
+  if (!denied) denied = chown_ids(c, 1);
+  if (denied) { c->x[0] = (uint64_t)denied; gm_change_end(changing); return; }
   if (moves) sys_perm_changed();  // (before and after: nothing searchable cached meanwhile is kept)
-  dispatch_fds(c, mask);
+  if (c->args->overlay) go_dispatch(c, mask, dispatch_fds);
+  else {
+    // The visible metadata already passed perm_gate. Only the data descriptor
+    // uses the lower path. Preserve the merged place for descriptor operations.
+    if (nr == 56 && c->args->overlay_data) strcpy(c->args->names[0], c->args->overlay_data);
+    dispatch_fds(c, mask);
+  }
   if (moves) sys_perm_changed();
+  gm_change_end(changing);
+}
+void sys_dispatch_fds(ctx_t *c, uint8_t mask) {
+  struct guest_idmap *old = sys_active_idmap;
+  sys_active_idmap = fd_identity_call(c) ? gm_idmap_fd_get((int)c->x[0]) : gm_idmap_mount_get(c->args->mount_id);
+  dispatch_fds_checked(c, mask);
+  guest_idmap_put(sys_active_idmap);
+  sys_active_idmap = old;
 }
 static void dispatch_fds(ctx_t *c, uint8_t mask) {
   if (!sys_ov_on() || !mask) { sys_dispatch(c); ov_settle(); return; }
@@ -885,7 +948,7 @@ int sys_same_file(int h, const char *guest) {
 // the file descriptor h has open, for exec (execveat's AT_EMPTY_PATH): checked as sys_exec_open checks
 // a path's (and ETXTBSY for one open for writing), and a descriptor of its own (the file itself, not
 // whatever has its name now)
-int sys_exec_open_fd(int h, int *fd, uint32_t *mode, uint32_t *uid, uint32_t *gid) {
+int sys_exec_open_fd(int h, int *fd, uint32_t *mode, uint32_t *uid, uint32_t *gid, uint32_t visible_mode) {
   int fl = sys_fd_getfl(h);
   if (fl < 0) return -9;
   int seals = memfd_seals(h);
@@ -894,7 +957,7 @@ int sys_exec_open_fd(int h, int *fd, uint32_t *mode, uint32_t *uid, uint32_t *gi
   if (vfd_is(h)) {  // the image's file
     struct lstat l;
     vfd_lstat(h, &l);
-    if (!S_ISREG(l.mode) || !(l.mode & 0111)) return -13;
+    if (!S_ISREG(l.mode) || !((visible_mode ? visible_mode : l.mode) & 0111)) return -13;
     *fd = sys_fd_dup(h); *mode = l.mode; *uid = l.uid; *gid = l.gid;
     return 0;
   }
@@ -903,7 +966,7 @@ int sys_exec_open_fd(int h, int *fd, uint32_t *mode, uint32_t *uid, uint32_t *gi
   int d = fcntl(h, F_DUPFD_CLOEXEC, 0);
   if (d < 0) return -lerr(errno);
   uint32_t m = guest_mode(&st, NULL, d);
-  if (!S_ISREG(st.st_mode) || !(m & 0111)) { close(d); return -13; }
+  if (!S_ISREG(st.st_mode) || !((visible_mode ? visible_mode : m) & 0111)) { close(d); return -13; }
   memfd_copy(h, d);
   *fd = d; *mode = m;
   guest_owner(&st, NULL, d, uid, gid);

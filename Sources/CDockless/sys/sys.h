@@ -222,6 +222,13 @@ uint32_t guest_mode(const struct stat *st, const char *path, int fd);
 int set_mode(const char *path, int fd, mode_t m);
 int stat_ns(const struct stat *s, struct lstat *l, const char *path, int fd);
 void stat_d2l(const struct stat *s, struct lstat *l, const char *path, int fd);
+extern __thread struct guest_idmap *sys_active_idmap;
+void idmap_stat_to_vfs(struct lstat *l);
+void idmap_export_stat(struct lstat *l);
+void idmap_export_ids(uint32_t *uid, uint32_t *gid);
+int idmap_creator_ids(uint32_t *uid, uint32_t *gid);
+int perm_search_mapped(const char *dir, int real, const char *place);
+int perm_link_mapped(const char *link, int real, const char *place);
 int sys_stat_at(int dirfd, const char *gp, int flags, struct lstat *out, int *special);  // newfstatat's (dispatch.c)
 int sys_readlink_at(int dirfd, const char *gp, char *out, size_t cap);  // readlinkat's (dispatch.c)
 void sys_stage_prepare(const char *rootdir);
@@ -287,7 +294,17 @@ int64_t do_timerfd_settime(int fd, int flags, const int64_t *nvp, int64_t *old);
 int64_t do_timerfd_gettime(int fd, int64_t *cur);
 int64_t do_ioctl(int fd, unsigned long req, uint64_t arg);
 int64_t sockaddr_l2d(const void *la, socklen_t len, struct sockaddr_storage *ss, socklen_t *dl);
-int64_t sockaddr_bind_l2d(const void *la, socklen_t len, struct sockaddr_storage *ss, socklen_t *dl);
+// A pathname bind retains its mount through ownership publication. The map is borrowed by the
+// permission check and becomes the dispatch scope only after address conversion succeeds.
+struct socket_binding {
+  struct mount_entry *mount;
+  struct guest_idmap *idmap;
+  uint32_t uid, gid;
+  uint64_t parent_dev, parent_ino;
+  int locked, pinned_path;
+};
+void socket_bind_done(struct socket_binding *binding);
+int64_t sockaddr_bind_l2d(const void *la, socklen_t len, struct sockaddr_storage *ss, socklen_t *dl, struct socket_binding *binding);
 int64_t sockaddr_abs_bind(int fd, const void *la, socklen_t len, struct sockaddr_storage *ss, socklen_t dl);
 void sockaddr_abs_forget(int fd);
 int sockaddr_abs_send(int *h, int n, int cap);  // SCM_RIGHTS sending host fds h: their abstract names' lock files added
@@ -316,6 +333,7 @@ uint64_t memfd_tmpfile_used(int mount);
 int memfd_tmpfile_name(int fd, const char *to);
 int memfd_unnamed_at(const char *path, int fd);
 void tmpfs_to_guest(int i, const char *host, char *out, size_t n);
+void gm_print_base_tags(FILE *f, const char *path);  // propagation fields on startup mountinfo rows
 int ov_node_now(const char *g, struct lstat *l);
 void node_fd_note(int fd, const struct lstat *l, const char *guest);  // a device node's descriptor, the Mac's device behind it
 void node_fd_copy(int to, int from);
@@ -414,7 +432,10 @@ struct nstore;
 struct ns_xattr;
 int idx_xattrs(const struct idx_ent *e, struct ns_xattr **xs, size_t *n);
 int perm_read(const struct lstat *l);
+int perm_overlay_entry(const struct lstat *parent, const struct lstat *entry, int moving);
 int perm_connect(const char *path);  // a socket's file: 0, -EACCES (or a lookup's error)
+int perm_connect_mapped(const char *path, const char *place);
+int perm_bind_mapped(const char *path, struct socket_binding *binding);
 int perm_xattr_write(const struct lstat *l, const char *name);
 struct ovr { int where; const struct idx_ent *e; int lower_vis; struct stat ust; char canon[4096]; size_t cl; char host[4096]; int held; };  // where: 0 missing, 1 root, 2 image; host: (not the layers', in a mount) its host path, if resolved
 struct ov_dent { char name[256]; uint8_t type; uint64_t ino; };
@@ -494,12 +515,13 @@ struct xtgt {
   struct lstat l;
   char canon[4096];
 };
-int64_t sys_xattr_answer(int get, const struct xsrc *s, const struct lstat *l, uint64_t name_va, uint64_t buf, uint64_t size);
+int64_t sys_xattr_answer(int get, int overlay, const struct xsrc *s, const struct lstat *l, uint64_t name_va, uint64_t buf, uint64_t size);
 int sys_xattr_args(int set, uint64_t name_va, uint64_t val_va, uint64_t size, uint64_t flags, char name[257], uint8_t **v);
 int sys_xattr_root_own(uint64_t ino);
 int sys_xattr_kept(const char *n);
 int64_t sys_xattr_apply(int set, struct xtgt *t, const char *name, uint8_t *v, size_t n, int flags);
-int64_t sys_xattr_path(int nr, const char *gp, const uint64_t *x);
+int sys_overlay_attr(const char *name);
+int64_t sys_xattr_path(int nr, const char *gp, const uint64_t *x, int overlay);
 int64_t sys_xattr_fd(int nr, int h, const uint64_t *x);
 int stat_host(int fd, const char *path, struct stat *st);
 void ov_upper_lstat(const struct ovr *o, struct lstat *l);

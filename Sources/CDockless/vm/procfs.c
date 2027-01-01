@@ -6,7 +6,7 @@ static FILE *proc_file(const char *dir, int pid, const char *name, char *out);
 static void maps_lines(FILE *f, proc_t *p, int smaps);
 static proc_t *dump_target(int h);
 
-static const char *proc_entries[] = {"auxv", "cmdline", "comm", "environ", "maps", "smaps", "stat", "statm", "status", "cgroup", "mountinfo", "mounts", "oom_score_adj", "limits", "coredump_filter", NULL};
+static const char *proc_entries[] = {"auxv", "cmdline", "comm", "environ", "maps", "smaps", "stat", "statm", "status", "cgroup", "mountinfo", "mounts", "oom_score_adj", "limits", "coredump_filter", "uid_map", "gid_map", "setgroups", NULL};
 static const char *proc_root;  // the directory vm_proc writes into, once it has
 
 // coredump_filter's writes, as Linux takes one (kstrtouint_from_user, base 0): up to 66 bytes, an optional
@@ -59,11 +59,17 @@ int oom_adj_parse(const char *buf, size_t n, int *out) {
 
 // the files of a process's whose writes set a value of its: coredump_filter and oom_score_adj (their host fds
 // below are "a coredump_filter's" for either, kept apart by dump_fd_kind)
-static const char *const tune_names[] = {"coredump_filter", "oom_score_adj"};
-enum { TUNE_DUMP, TUNE_OOM, TUNES };
+static const char *const tune_names[] = {"coredump_filter", "oom_score_adj", "uid_map", "gid_map", "setgroups"};
+enum { TUNE_DUMP, TUNE_OOM, TUNE_UID_MAP, TUNE_GID_MAP, TUNE_SETGROUPS, TUNES };
+#define TUNE_TEXT_MAX 12000
+static vtask_t *tune_leader(proc_t *p) {
+  for (vtask_t *t = p->tasks; t; t = t->next) if (t->tid == p->pid) return t;
+  return NULL;
+}
 static int tune_of(const char *name) { for (int k = 0; k < TUNES; k++) if (!strcmp(name, tune_names[k])) return k; return -1; }
 // the file's text for p's value now: its length
 static int tune_text(proc_t *p, int kind, char *buf, size_t n) {
+  if (kind >= TUNE_UID_MAP) return guest_user_map_text_locked(tune_leader(p), kind - TUNE_UID_MAP, buf, n);
   return kind == TUNE_OOM ? snprintf(buf, n, "%d\n", p->oom_adj) : snprintf(buf, n, "%08x\n", p->dump_filter);
 }
 // host fds open on a process's coredump_filter: that process's pid, so their writes set its filter as Linux
@@ -119,8 +125,9 @@ int proc_noted_open(int h) {  // its process's pid, 0 when h is not one
 // coredump_filter's file (or oom_score_adj's, kind): written in place, and only when the value changes, so it
 // keeps its inode (an fd being opened on it is still the file vm_proc's path names, for proc_noted_open)
 static int dump_filter_file(proc_t *p, const char *dir, int kind, char *out) {
-  char want[16], now[16];
+  char want[TUNE_TEXT_MAX], now[TUNE_TEXT_MAX];
   int l = tune_text(p, kind, want, sizeof want);
+  if (l < 0 || l >= (int)sizeof want) return -EINVAL;
   int pid = guest_pid_view_local_locked(guest_pid_view_at_path(dir), p->pid);
   snprintf(out, 4096, "%s/%d", dir, pid);
   mkdir(out, 0700);
@@ -141,6 +148,7 @@ int proc_under_root(int h) {  // h is a directory of /proc's (an open /proc/<pid
 }
 void proc_dump_mode(int h, int mode) { if (h >= 0 && h < HREF_MAX && proc_dump_fd[h]) dump_fd_mode[h] = (int8_t)(mode + 1); }
 static int dump_mode_of(int h) { return dump_fd_mode[h] ? dump_fd_mode[h] - 1 : fcntl(h, F_GETFL) & O_ACCMODE; }
+int proc_dump_user_map(int h) { return h >= 0 && h < HREF_MAX && proc_dump_fd[h] && dump_fd_kind[h] >= TUNE_UID_MAP; }
 // a host path under /proc's directory: the rest of it ("" for that directory), or NULL
 const char *proc_root_rel(const char *path) {
   size_t l = proc_root ? strlen(proc_root) : 0;
@@ -169,8 +177,9 @@ int proc_dump_read(int h, uint64_t off, char *buf, size_t n, int64_t *r) {
   if (dump_mode_of(h) == O_WRONLY) { *r = -EBADF; return 1; }  // not open for reading
   proc_t *p = dump_target(h);
   if (!p) { *r = -ESRCH; return 1; }
-  char now[16];
+  char now[TUNE_TEXT_MAX];
   int l = tune_text(p, dump_fd_kind[h], now, sizeof now);
+  if (l < 0 || l >= (int)sizeof now) { *r = -EIO; return 1; }
   size_t got = off < (uint64_t)l ? (size_t)l - (size_t)off : 0;
   if (got > n) got = n;
   memcpy(buf, now + off * (off < (uint64_t)l), got);
@@ -182,6 +191,12 @@ int proc_dump_write(int h, const char *buf, size_t n, int64_t *r) {
   if (h < 0 || h >= HREF_MAX || !proc_dump_fd[h]) return 0;
   if (dump_mode_of(h) == O_RDONLY) { *r = -EBADF; return 1; }  // not open for writing
   proc_t *p = dump_target(h);
+  if (dump_fd_kind[h] >= TUNE_UID_MAP) {
+    vtask_t *lead = p ? tune_leader(p) : NULL;
+    int e = lead ? guest_user_map_write_locked(lead, dump_fd_kind[h] - TUNE_UID_MAP, buf, n) : -ESRCH;
+    *r = e ? e : (int64_t)n;
+    return 1;
+  }
   if (dump_fd_kind[h] == TUNE_OOM) {
     // as Linux's __set_oom_adj: below the process's least only with CAP_SYS_RESOURCE (the writer's), and a
     // writer with it makes what it writes the least
@@ -706,6 +721,8 @@ int vm_proc(const char *guest, char *out, int follow, const char *dir) {
       struct dkl_ids id = u ? u->ids : p->ids;  // (the thread's own)
       pthread_mutex_unlock(&dkl_ids_mu);
       uint32_t uu[4] = {id.r_uid, id.e_uid, id.s_uid, id.fs_uid}, gg[4] = {id.r_gid, id.e_gid, id.s_gid, id.fs_gid};
+      for (int k = 0; k < 4; k++) { uu[k] = guest_user_id_export(uu[k], 0); gg[k] = guest_user_id_export(gg[k], 1); }
+      for (uint32_t k = 0; k < id.ngroups; k++) id.groups[k] = guest_user_id_export(id.groups[k], 1);
       uint64_t locked, rss = proc_rss_pages(u ? p->mm : NULL, NULL, &locked);
       status_lines(tf, pid, task_tid, tcomm, ts, ppid, u, uu, gg, &id, locked / 1024, rss * 4, nth);
       struct thread_state s;
@@ -749,7 +766,7 @@ proc_files:
     else strlcpy(target, fs->root[0] ? fs->root : "/", sizeof target);
     if (follow) {
       if (name[0] == 'e' && p->mm && p->mm->execfile) {
-        int h = call_dup_locked(p->mm->execfile->fd);
+        int h = call_dup_locked(sys_fd_unlinked_image(p->mm->execfile->fd));
         pthread_mutex_unlock(&proc_lock);
         if (h < 0) return -24;
         snprintf(out, 4096, "/dev/fd/%d", h);
@@ -816,7 +833,13 @@ proc_files:
       else if (vsfd_of(h) >= 0) strlcpy(target, "anon_inode:[signalfd]", sizeof target);
       else if (pidfd_of(h) >= 0) strlcpy(target, "anon_inode:[pidfd]", sizeof target);
       else if (vino_of(h) >= 0) strlcpy(target, "anon_inode:inotify", sizeof target);
-      else if (sys_fd_guest(h, target, sizeof target) >= 0) {}
+      else if (sys_fd_guest(h, target, sizeof target) >= 0) {
+        if (gm_detached_path(target)) {
+          const char *suffix = strchr(target + 1, '/');
+          if (suffix) memmove(target, suffix, strlen(suffix) + 1);
+          else strcpy(target, "/");
+        }
+      }
       else {
         int ok = !fstat(h, &st);
         const char *anon;
@@ -866,6 +889,8 @@ proc_files:
       struct dkl_ids id = thread ? thread->ids : p->ids;
       pthread_mutex_unlock(&dkl_ids_mu);
       uint32_t u[4] = {id.r_uid, id.e_uid, id.s_uid, id.fs_uid}, g[4] = {id.r_gid, id.e_gid, id.s_gid, id.fs_gid};
+      for (int k = 0; k < 4; k++) { u[k] = guest_user_id_export(u[k], 0); g[k] = guest_user_id_export(g[k], 1); }
+      for (uint32_t k = 0; k < id.ngroups; k++) id.groups[k] = guest_user_id_export(id.groups[k], 1);
       uint64_t locked, rss = proc_rss_pages(p->mm, NULL, &locked);
       status_lines(f, pid, thread ? guest_pid_view_local_locked(ns, thread->tid) : pid, comm, thread ? task_state(p, thread) : pstate, ppid, thread ? thread : lead, u, g, &id, locked / 1024, rss * 4, nth);
       // its signals and capabilities: the first thread's (thread-self's: the calling thread's own; an ended

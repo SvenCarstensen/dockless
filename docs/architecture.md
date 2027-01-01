@@ -130,6 +130,9 @@ usual size. A client that falls so far behind that a file it had not read is gon
   with a caller that has ptrace attach access to it. A sealed memfd can be
   executed through its procfs link, and the executable remains available
   through `/proc/<pid>/exe` after its close-on-exec descriptor is closed.
+  When the program comes from an image layer, the loader retains the image
+  descriptor. Reading the running executable through procfs leaves the
+  container's writable layer empty until an operation changes the file.
 
 An anonymous pipe starts with 64 KiB. `F_SETPIPE_SZ` can grow one made by
 the guest up to the 1 MiB in `/proc/sys/fs/pipe-max-size`. The [queue used
@@ -239,6 +242,60 @@ them: links are followed and `..` is held at the root, so nothing further in
 knows of it. The paths a call answers with have the root taken off. Finished
 walks are remembered until an owner, a mode or a name changes. As on Linux, a
 working directory or a descriptor left outside the root still leads out of it.
+
+### Guest mount descriptors
+
+The guest mount table is shared by the legacy mount calls and the modern mount
+API ([guestmount.c](../Sources/CDockless/sys/guestmount.c)). `fsopen` creates a
+filesystem context, `fsconfig` collects parameters and creates its backing
+filesystem, and `fsmount` returns an `O_PATH` descriptor for a detached mount.
+Overlay contexts accept `FSCONFIG_SET_FD` for `lowerdir+`, `datadir+`, `upperdir` and
+`workdir`. The context keeps its own directory references until creation and
+checks that each still resolves to the same object and mount through the
+caller's root. The overlay backend retains its checked directory names, so
+detached, out-of-root or stale layer paths cannot be supplied by descriptor.
+`open_tree` can open a mounted path or clone it, including visible guest
+submounts when `AT_RECURSIVE` is given. A detached tree has a private logical
+root that is reachable through its file descriptors. `move_mount` changes the
+root's guest path and attaches the tree, retaining its mount IDs and the
+references already opened inside it. Closing the filesystem context does not
+close the mount, and duplicating or inheriting a descriptor retains its mount.
+
+`mount_setattr` changes read-only, nosuid, nodev, noexec, atime and nosymfollow
+mount attributes. Recursive updates check the affected guest mount tree for
+writable descriptors and shared writable mappings before applying any changes.
+`fspick` opens a context for an existing guest mount. Reconfiguration supports
+mount attributes, while filesystem-specific reconfiguration such as changing the
+size of an existing tmpfs is not implemented.
+
+A shared mount joins a peer group. Cloning a mount namespace or an attached bind
+retains the group's identity, while a slave mount receives events from its master
+without sending events back. Mount and unmount events fan out through the group
+and its descendant slave groups using the corresponding path in each backing
+tree. The engine constructs all propagated mount replicas before publishing them.
+`mount`, `mount_setattr` and `/proc/self/mountinfo` share these propagation states.
+An unbindable mount cannot be a bind source, and its subtree is omitted by a
+recursive bind. Startup mounts retain their original backing and mount IDs while
+acquiring propagation state. Propagated events reach peers that can be resolved
+in the mount table. The engine cannot independently address a peer hidden
+behind an unrelated overmount.
+
+[ID mappings](idmapped-mounts.md) apply to a detached bind clone of an ordinary guest
+filesystem, including tmpfs. The mount retains its user namespace's UID and GID
+mapping, and binds, namespace copies and propagated replicas preserve that
+mapping. Guest permission checks and ownership operations interpret the file's
+stored IDs through the mapping. An attached mount or a previously ID-mapped
+mount cannot acquire a different mapping, and synthetic filesystems and guest
+OverlayFS mounts are excluded.
+
+New mount operations use the existing guest path walk, descriptor table, and
+capability checks. They use the same backing filesystems as traditional mounts,
+including tmpfs, procfs and a guest-created overlay. Atime attributes are
+recorded as mount attributes, with timestamp behavior supplied by the backing
+filesystem. Per-descriptor attribute changes apply to guest-created mounts.
+The root and host mounts configured at container startup participate in
+propagation but continue to use the engine's existing path and permission
+mechanisms for their other attributes.
 
 ## Security
 

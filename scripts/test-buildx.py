@@ -139,7 +139,8 @@ def exercise_native(docker, root):
            "--driver-opt", "memory=2g,cpu-quota=150000,cpu-period=100000")
     try:
         inspection = docker("buildx", "inspect", "--bootstrap", name)
-        assert "native" in inspection and "docker-container" in inspection, inspection
+        assert "docker-container" in inspection, inspection
+        assert any(line.strip().endswith("overlayfs") and "worker.snapshotter" in line for line in inspection.splitlines()), inspection
         docker("exec", worker, "sh", "-ec", """
             test "$(uname -s)" = Linux
             test -x /usr/bin/buildkit-runc
@@ -153,7 +154,8 @@ def exercise_native(docker, root):
         probes = root / "probes"
         probes.mkdir()
         for arch, target in (("arm64", "aarch64"), ("amd64", "x86_64")):
-            for case in ("mount", "ns", "pidns", "cgroup", "fs", "rights", "probe"):
+            for case in ("mount", "overlay", "stacked", "metacopy", "mountapi", "idmap", "propagation",
+                         "ns", "pidns", "cgroup", "fs", "rights", "probe"):
                 output = root / "project" / arch if case == "probe" else probes / (case + "-" + arch)
                 subprocess.run(["zig", "cc", "-target", target + "-linux-musl", "-static", "-Os", "-Wall", "-Wextra", "-Werror",
                                 ROOT / "scripts/buildkit-native" / (case + ".c"), "-o", output], check=True)
@@ -162,10 +164,13 @@ def exercise_native(docker, root):
                              "moby/buildkit:buildx-stable-1"]
                     if case == "rights":
                         guest = ["--tmpfs", "/transfer:rw,size=1m", *guest, "/transfer"]
+                    elif case == "overlay":
+                        guest = ["-v", "/overlay-volume", *guest]
                     docker("run", "--rm", "--pull=never", "--privileged", *guest)
-                    if case == "mount":
+                    if case in ("mount", "overlay", "stacked", "metacopy", "mountapi", "idmap", "propagation"):
                         docker("run", "--rm", "--pull=never", *guest, "denied")
-        print("Mount, namespace, filesystem, keyring and cgroup probes passed on arm64 and amd64", flush=True)
+        print("OverlayFS, metacopy, mount propagation, ID mapping, namespace, filesystem, keyring and cgroup "
+              "probes passed on arm64 and amd64", flush=True)
         recipe.write_text('FROM scratch\nARG TARGETARCH\nCOPY $TARGETARCH /probe\nRUN ["/probe", "record"]\n')
         build = ["buildx", "build", "--builder", name, "--progress=plain", "--platform", platforms]
         docker(*build, "--no-cache", "--load", "-t", "worker-multi:1", ".")
@@ -193,6 +198,16 @@ def exercise_native(docker, root):
         for path in ("work/marker", "temporary/marker", "run/secrets/check"):
             assert not (root / "mount-out" / path).exists(), path
         print("Native RUN cache persistence and secret and tmpfs isolation passed", flush=True)
+
+        # Verify the same merged tree in the next snapshot and in the image imported by --load.
+        recipe.write_text(
+            'FROM scratch\nCOPY arm64 /probe\n'
+            'RUN ["/probe", "layer-seed"]\nRUN ["/probe", "layer-edit"]\nRUN ["/probe", "layer-verify"]\n'
+        )
+        docker("buildx", "build", "--builder", name, "--platform", "linux/arm64", "--no-cache",
+               "--load", "-t", "worker-layers:1", ".")
+        docker("run", "--rm", "--pull=never", "worker-layers:1", "/probe", "layer-verify")
+        print("OverlayFS copy-up, whiteouts and directory replacement survived image export and load", flush=True)
     finally:
         recipe.write_bytes(old)
         # A failed bootstrap may not have created a volume yet.
@@ -203,7 +218,7 @@ def exercise_native(docker, root):
             finally:
                 if worker in docker("ps", "-a", "--format", "{{.Names}}").splitlines():
                     docker("rm", "-f", worker)
-    print("Docker-container, cgroup limits, nested mounts, cross-platform RUN, --load and restart cache passed", flush=True)
+    print("Docker-container, OverlayFS, cgroup limits, nested mounts, cross-platform RUN, --load and restart cache passed", flush=True)
 
 
 def exercise(root, server, native_worker):

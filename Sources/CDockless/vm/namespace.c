@@ -10,6 +10,32 @@
 #define NEW_NET 0x40000000u
 #define NEW_TIME 0x00000080u
 #define L_NOTSUP 95
+#define MAP_RANGES 340
+#define MAP_UNMAPPED UINT32_MAX
+#define MAP_OVERFLOW 65534u
+struct id_range { uint32_t first, outside, count; };
+struct id_ranges { unsigned n; struct id_range v[MAP_RANGES]; };
+struct guest_idmap { unsigned refs; struct id_ranges ids[2]; };
+struct guest_idmap *guest_idmap_get(struct guest_idmap *map) {
+  if (map) __atomic_add_fetch(&map->refs, 1, __ATOMIC_RELAXED);
+  return map;
+}
+void guest_idmap_put(struct guest_idmap *map) {
+  if (map && !__atomic_sub_fetch(&map->refs, 1, __ATOMIC_ACQ_REL)) free(map);
+}
+static uint32_t map_id(const struct guest_idmap *map, uint32_t id, int gid, int reverse) {
+  if (!map || id == MAP_UNMAPPED) return id;
+  const struct id_ranges *r = &map->ids[!!gid];
+  unsigned n = __atomic_load_n(&r->n, __ATOMIC_ACQUIRE);
+  for (unsigned i = 0; i < n; i++) {
+    const struct id_range *v = &r->v[i];
+    uint32_t first = reverse ? v->outside : v->first;
+    if (id >= first && id - first < v->count) return (reverse ? v->first : v->outside) + id - first;
+  }
+  return MAP_UNMAPPED;
+}
+uint32_t guest_idmap_to_vfs(const struct guest_idmap *map, uint32_t id, int gid) { return map_id(map, id, gid, 0); }
+uint32_t guest_idmap_from_vfs(const struct guest_idmap *map, uint32_t id, int gid) { return map_id(map, id, gid, 1); }
 
 struct pid_mapping { struct pid_mapping *next; int global, local, canceled; };
 struct guest_namespace {
@@ -25,6 +51,9 @@ struct guest_namespace {
   struct pid_mapping *pids;
   int next_pid, init_pid, pid_dead;
   unsigned mount_refs;
+  struct guest_idmap *idmap;
+  uint32_t user_owner, user_group;
+  int setgroups_deny, owner_setfcap;
 };
 static struct guest_namespace *live_namespaces;
 static struct guest_namespace *namespace_fds[HREF_MAX];
@@ -38,6 +67,23 @@ uint64_t gm_namespace(void) { return self && self->namespaces.mnt ? self->namesp
 uint64_t ipc_namespace(void) { return self && self->namespaces.ipc ? self->namespaces.ipc->id : 0; }
 uint64_t pid_namespace(void) { return self && self->proc->pidns ? self->proc->pidns->id : 0; }
 uint64_t uts_namespace(void) { return self && self->namespaces.uts ? self->namespaces.uts->id : 0; }
+int guest_userns_active(void) { return self && self->namespaces.user; }
+static const struct guest_idmap *current_map(void) { return guest_userns_active() ? self->namespaces.user->idmap : NULL; }
+uint32_t guest_user_id_export(uint32_t id, int gid) {
+  uint32_t v = guest_idmap_from_vfs(current_map(), id, gid);
+  return v == MAP_UNMAPPED ? MAP_OVERFLOW : v;
+}
+uint32_t guest_user_id_import(uint32_t id, int gid) { return guest_idmap_to_vfs(current_map(), id, gid); }
+// Until capabilities are scoped to every user namespace object, a child namespace cannot gain
+// capabilities over the initial namespace. This also prevents an exec or capset regaining them.
+void guest_userns_restrict(vtask_t *t) {
+  pthread_mutex_lock(&dkl_ids_mu);
+  t->caps.nobnd = t->caps.noeff = t->caps.noprm = CAP_ALL;
+  t->caps.inh = t->caps.amb = 0;
+  t->ids.no_new_privs = 1;
+  if (t->tid == t->proc->pid) t->proc->ids = t->ids;
+  pthread_mutex_unlock(&dkl_ids_mu);
+}
 
 void sys_set_hostname(const char *h) {
   pthread_mutex_lock(&uts_lock);
@@ -97,6 +143,7 @@ static void ns_free(struct guest_namespace *ns) {
   }
   if (ns->path) unlink(ns->path);
   free(ns->path);
+  guest_idmap_put(ns->idmap);
   while (ns->pids) { struct pid_mapping *m = ns->pids; ns->pids = m->next; free(m); }
   free(ns);
 }
@@ -129,7 +176,16 @@ static int ns_copy(uint32_t type, struct guest_namespace *old, struct guest_name
   struct guest_namespace *ns = ns_create(type, ++next_namespace_id);
   if (!ns) return -ENOMEM;
   ns->refs = 1;
-  if (type == NEW_MNT) {
+  if (type == NEW_USER) {
+    ns->idmap = calloc(1, sizeof *ns->idmap);
+    if (!ns->idmap) { ns_put(ns); return -ENOMEM; }
+    ns->idmap->refs = 1;
+    pthread_mutex_lock(&dkl_ids_mu);
+    ns->user_owner = self ? self->ids.e_uid : 0;
+    ns->user_group = self ? self->ids.e_gid : 0;
+    ns->owner_setfcap = self && dkl_cap(&self->caps, 31);
+    pthread_mutex_unlock(&dkl_ids_mu);
+  } else if (type == NEW_MNT) {
     int r = gm_namespace_copy(ns_id(old), ns->id);
     if (r) { ns_put(ns); return r; }
   } else if (type == NEW_PID) {
@@ -145,7 +201,7 @@ static int ns_copy(uint32_t type, struct guest_namespace *old, struct guest_name
   return 0;
 }
 void guest_namespaces_drop_locked(struct guest_nsset *set) {
-  ns_put(set->mnt); ns_put(set->uts); ns_put(set->ipc); ns_put(set->pid_children);
+  ns_put(set->mnt); ns_put(set->uts); ns_put(set->ipc); ns_put(set->pid_children); ns_put(set->user);
   *set = (struct guest_nsset){0};
 }
 int guest_namespaces_prepare_locked(vtask_t *t, uint64_t flags, struct guest_nsset *out) {
@@ -167,6 +223,10 @@ int guest_namespaces_prepare_locked(vtask_t *t, uint64_t flags, struct guest_nss
       else result = ns_copy(NEW_PID, t->proc->pidns, &out->pid_children);
     } else out->pid_children = ns_get(t->namespaces.pid_children);
   }
+  if (!result) {
+    if (flags & NEW_USER) result = ns_copy(NEW_USER, NULL, &out->user);
+    else out->user = ns_get(t->namespaces.user);
+  }
   if (result) guest_namespaces_drop_locked(out);
   return result;
 }
@@ -178,23 +238,29 @@ int guest_clone_flags(vtask_t *t, uint64_t flags) {
   if ((nsflags & ~NEW_USER) && !dkl_cap(&t->caps, 21)) return -EPERM;
   if ((flags & NEW_PID) && (flags & 0x8000)) return -EINVAL;  // CLONE_PARENT
   if ((flags & 0x10000) && t->namespaces.pid_children != t->proc->pidns) return -EINVAL;
-  if (nsflags & (NEW_USER | NEW_NET)) return -L_NOTSUP;
+  if (flags & NEW_USER) {
+    if (t->namespaces.user) return -EPERM;
+    if (flags & 0x200) return -EINVAL;  // CLONE_FS across user namespaces
+  }
+  if (nsflags & NEW_NET) return -L_NOTSUP;
   return 0;
 }
 int64_t do_unshare(vtask_t *t, uint64_t flags) {
-  const uint64_t supported = NEW_MNT | NEW_UTS | NEW_IPC | NEW_CGROUP | NEW_PID | 0x200 | 0x400;
+  const uint64_t supported = NEW_MNT | NEW_UTS | NEW_IPC | NEW_CGROUP | NEW_PID | NEW_USER | 0x200 | 0x400;
   const uint64_t known = supported | NEW_USER | NEW_PID | NEW_NET | NEW_TIME | 0x40000 | 0x10000 | 0x100 | 0x800;
   if (flags & ~known) return -EINVAL;
   if ((flags & (NEW_MNT | NEW_UTS | NEW_IPC | NEW_CGROUP | NEW_PID | NEW_NET | NEW_TIME)) && !dkl_cap(&t->caps, 21)) return -EPERM;
   if (flags & ~supported) return -L_NOTSUP;
+  if ((flags & NEW_USER) && t->namespaces.user) return -EPERM;
   pthread_mutex_lock(&proc_lock);
+  if ((flags & NEW_USER) && t->proc->ntasks > 1) { pthread_mutex_unlock(&proc_lock); return -EINVAL; }
   // The descriptor table, IPC and cgroup membership are still process-wide.
   if ((flags & (NEW_IPC | NEW_CGROUP | 0x400)) && t->proc->ntasks > 1) {
     pthread_mutex_unlock(&proc_lock);
     return -L_NOTSUP;
   }
   struct guest_fs *fs = NULL;
-  if (flags & (0x200 | NEW_MNT)) {
+  if (flags & (0x200 | NEW_MNT | NEW_USER)) {
     fs = guest_fs_copy(task_fs(t));
     if (!fs) { pthread_mutex_unlock(&proc_lock); return -ENOMEM; }
   }
@@ -209,6 +275,7 @@ int64_t do_unshare(vtask_t *t, uint64_t flags) {
     }
     guest_namespaces_drop_locked(&t->namespaces);
     t->namespaces = set;
+    if (flags & NEW_USER) guest_userns_restrict(t);
     if (fs) {
       task_fs_drop(t);
       t->private_fs = fs;
@@ -229,6 +296,7 @@ int guest_namespace_file_locked(const char *dir, vtask_t *t, proc_t *p, const ch
   else if (type == NEW_IPC) ns = t ? t->namespaces.ipc : NULL;
   else if (type == NEW_CGROUP) id = cg_namespace_id(p);
   else if (type == NEW_PID) ns = for_children && t ? t->namespaces.pid_children : p->pidns;
+  else if (type == NEW_USER) ns = t ? t->namespaces.user : NULL;
   if (!ns) ns = ns_find(type, id);
   if (!ns) ns = ns_create(type, id);
   if (!ns) return -ENOMEM;
@@ -267,6 +335,99 @@ void guest_ns_fd_close_locked(int h) {
   ns_put(ns);
 }
 static struct guest_namespace *ns_of_fd(int h) { return h >= 0 && h < HREF_MAX ? namespace_fds[h] : NULL; }
+int guest_idmap_acquire(int guest_fd, struct guest_idmap **out) {
+  *out = NULL;
+  if (!self) return -EBADF;
+  pthread_mutex_lock(&proc_lock);
+  int fd = fd_host(self->proc, guest_fd);
+  struct guest_namespace *ns = ns_of_fd(fd);
+  int r = fd < 0 ? -EBADF : !ns || ns->type != NEW_USER || !ns->id || !ns->idmap ? -EINVAL : 0;
+  if (!r && (!ns->idmap->ids[0].n || !ns->idmap->ids[1].n)) r = -EINVAL;
+  if (!r) *out = guest_idmap_get(ns->idmap);
+  pthread_mutex_unlock(&proc_lock);
+  return r;
+}
+// /proc/<pid>/{uid_map,gid_map,setgroups}. The initial namespace uses all valid IDs;
+// a child starts empty, and each map is published once, in the parent's global ID space.
+int guest_user_map_text_locked(vtask_t *t, int kind, char *out, size_t size) {
+  struct guest_namespace *ns = t ? t->namespaces.user : NULL;
+  if (kind == USER_SETGROUPS) return snprintf(out, size, "%s\n", ns && ns->setgroups_deny ? "deny" : "allow");
+  if (!ns) return snprintf(out, size, "%10u %10u %10u\n", 0u, 0u, UINT32_MAX);
+  const struct id_ranges *r = &ns->idmap->ids[kind == USER_GID_MAP];
+  size_t used = 0;
+  for (unsigned i = 0; i < r->n; i++) {
+    const struct id_range *v = &r->v[i];
+    int n = snprintf(out + used, size - used, "%10u %10u %10u\n", v->first, v->outside, v->count);
+    if (n < 0 || (size_t)n >= size - used) return -E2BIG;
+    used += (size_t)n;
+  }
+  return (int)used;
+}
+static int number(const char **at, const char *end, uint32_t *out) {
+  const char *p = *at;
+  if (p == end || *p < '0' || *p > '9') return -EINVAL;
+  uint64_t n = 0;
+  while (p < end && *p >= '0' && *p <= '9') {
+    n = n * 10 + (unsigned)(*p++ - '0');
+    if (n > UINT32_MAX) return -EINVAL;
+  }
+  *at = p; *out = (uint32_t)n;
+  return 0;
+}
+static int horizontal(const char **at, const char *end) {
+  const char *start = *at;
+  while (*at < end && (**at == ' ' || **at == '\t')) (*at)++;
+  return *at != start;
+}
+static int ranges_overlap(uint32_t a, uint32_t an, uint32_t b, uint32_t bn) {
+  return (uint64_t)a + an > b && (uint64_t)b + bn > a;
+}
+int guest_user_map_write_locked(vtask_t *t, int kind, const char *text, size_t size) {
+  struct guest_namespace *ns = t ? t->namespaces.user : NULL;
+  if (!ns || !self || (self->namespaces.user && self->namespaces.user != ns)) return -EPERM;
+  int privileged = !self->namespaces.user && dkl_cap(&self->caps, kind == USER_UID_MAP ? 7 : 6);
+  if (!privileged && self->ids.e_uid != ns->user_owner) return -EPERM;
+  if (kind == USER_SETGROUPS) {
+    int deny = (size == 4 && !memcmp(text, "deny", 4)) || (size == 5 && !memcmp(text, "deny\n", 5));
+    int allow = (size == 5 && !memcmp(text, "allow", 5)) || (size == 6 && !memcmp(text, "allow\n", 6));
+    if (!deny && !allow) return -EINVAL;
+    if (ns->idmap->ids[1].n || (ns->setgroups_deny && allow)) return -EPERM;
+    if (deny) ns->setgroups_deny = 1;
+    return 0;
+  }
+  struct id_ranges *r = &ns->idmap->ids[kind == USER_GID_MAP];
+  if (r->n) return -EPERM;
+  if (!size || size >= 4096) return -EINVAL;
+  struct id_ranges temp = {0};
+  const char *p = text, *end = text + size;
+  while (p < end) {
+    horizontal(&p, end);
+    if (temp.n == MAP_RANGES) return -EINVAL;
+    struct id_range *v = &temp.v[temp.n];
+    if (number(&p, end, &v->first) || !horizontal(&p, end) || number(&p, end, &v->outside) ||
+        !horizontal(&p, end) || number(&p, end, &v->count)) return -EINVAL;
+    if (!v->count || (uint64_t)v->first + v->count > UINT32_MAX || (uint64_t)v->outside + v->count > UINT32_MAX) return -EINVAL;
+    if (kind == USER_UID_MAP && !v->outside && !(self->namespaces.user ? ns->owner_setfcap : dkl_cap(&self->caps, 31))) return -EPERM;
+    for (unsigned i = 0; i < temp.n; i++) {
+      const struct id_range *old = &temp.v[i];
+      if (ranges_overlap(v->first, v->count, old->first, old->count) ||
+          ranges_overlap(v->outside, v->count, old->outside, old->count)) return -EINVAL;
+    }
+    temp.n++;
+    horizontal(&p, end);
+    if (p < end && *p++ != '\n') return -EINVAL;
+  }
+  if (!privileged) {
+    uint32_t owner = kind == USER_UID_MAP ? ns->user_owner : ns->user_group;
+    uint32_t caller = kind == USER_UID_MAP ? self->ids.e_uid : self->ids.e_gid;
+    if (temp.n != 1 || temp.v[0].count != 1 || temp.v[0].outside != owner || caller != owner ||
+        (kind == USER_GID_MAP && !ns->setgroups_deny)) return -EPERM;
+  }
+  memcpy(r->v, temp.v, temp.n * sizeof *r->v);
+  __atomic_store_n(&r->n, temp.n, __ATOMIC_RELEASE);
+  return 0;
+}
+
 int64_t do_setns(vtask_t *t, int fd, uint64_t type) {
   pthread_mutex_lock(&proc_lock);
   int h = fd_host(t->proc, fd);
@@ -282,7 +443,10 @@ int64_t do_setns(vtask_t *t, int fd, uint64_t type) {
       case NEW_UTS: where = &t->namespaces.uts; break;
       case NEW_IPC: where = &t->namespaces.ipc; break;
       case NEW_CGROUP: r = cg_namespace_set_locked(t, ns->id); break;
-      case NEW_USER: r = -EINVAL; break;  // the current initial user namespace cannot be rejoined
+      case NEW_USER:
+        if (!ns->id || t->namespaces.user || t->proc->ntasks > 1 || task_fs(t)->users > 1) r = -EINVAL;
+        else where = &t->namespaces.user;
+        break;
       case NEW_PID: {
         struct guest_namespace *target = ns->id ? ns : NULL, *ancestor = target;
         while (ancestor && ancestor != t->proc->pidns) ancestor = ancestor->pid_parent;
@@ -297,6 +461,7 @@ int64_t do_setns(vtask_t *t, int fd, uint64_t type) {
       struct guest_namespace *old = *where;
       *where = ns->id ? ns_get(ns) : NULL;
       ns_put(old);
+      if (ns->type == NEW_USER) guest_userns_restrict(t);
     }
   }
   pthread_mutex_unlock(&proc_lock);
@@ -316,6 +481,12 @@ int vm_ns_ioctl(mm_t *m, int h, uint32_t req, uint64_t arg, int64_t *res, int *i
       break;
     }
     case 0xb702:
+      if (ns->type == NEW_USER && ns->id) {
+        struct guest_namespace *parent = ns_find(NEW_USER, 0);
+        int fd = parent && parent->path ? open(parent->path, O_RDONLY | O_CLOEXEC) : -1;
+        *res = fd < 0 ? -EPERM : fd; *is_fd = fd >= 0;
+        break;
+      }
       if (ns->type != NEW_PID) { *res = ns->type == NEW_USER ? -EPERM : -EINVAL; break; }
       if (!ns->id) { *res = -EPERM; break; }
       {
@@ -325,11 +496,12 @@ int vm_ns_ioctl(mm_t *m, int h, uint32_t req, uint64_t arg, int64_t *res, int *i
       }
       break;
     case 0xb703: *res = ns->type; break;
-    default: {
-      uint32_t uid = 0;
+    case 0xb704: {  // NS_GET_OWNER_UID
+      uint32_t uid = guest_user_id_export(ns->user_owner, 0);
       *res = ns->type != NEW_USER ? -EINVAL : user_write(m, arg, &uid, 4) ? -EFAULT : 0;
       break;
     }
+    default: *res = -EINVAL; break;
   }
   pthread_mutex_unlock(&proc_lock);
   return 1;
