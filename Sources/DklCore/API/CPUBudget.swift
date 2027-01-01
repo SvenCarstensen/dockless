@@ -8,6 +8,7 @@ struct CPUBudget {
     private var lastCPU: UInt64
     private var spent: UInt64 = 0
     private var stopped = false
+    private var cores: UInt64 = 1  // how many CPUs' worth the engine used since the last sample (at least 1)
     private(set) var periods: UInt64 = 0
     private(set) var throttledPeriods: UInt64 = 0
     private(set) var throttledNanos: UInt64 = 0
@@ -24,6 +25,7 @@ struct CPUBudget {
     mutating func sample(now: UInt64, cpu: UInt64) -> Bool {
         guard quota > 0 else { return false }
         if stopped { throttledNanos += now - lastTime }
+        if now > lastTime { cores = max(1, ((cpu > lastCPU ? cpu - lastCPU : 0) + now - lastTime - 1) / (now - lastTime)) }
         lastTime = now
         if cpu > lastCPU { spent += cpu - lastCPU }
         lastCPU = max(cpu, lastCPU)
@@ -37,5 +39,14 @@ struct CPUBudget {
         }
         stopped = spent >= quota
         return stopped
+    }
+
+    // When to sample next (ns from now): when what is left of the quota would be spent at the rate of the
+    // last interval, or at the period's end when stopped; between 1 ms and 10 ms, so that a sudden rise
+    // overshoots by at most 10 ms a CPU, which the next periods are charged with like any overshoot.
+    func nextSample(now: UInt64) -> UInt64 {
+        let floor: UInt64 = 1_000_000
+        if stopped { return max(floor, start + period > now ? start + period - now : 0) }
+        return min(max(floor, (quota > spent ? quota - spent : 0) / cores), 10_000_000)
     }
 }

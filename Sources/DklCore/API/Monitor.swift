@@ -95,6 +95,7 @@ final class Monitor: @unchecked Sendable {
     var finished = false  // no run will come any more
 
     var limits: ResourceLimits?
+    var limitsRevision: UInt64 = 0  // the last "limits" command's (ResourceLimits.swift)
     var controller: ResourceMonitor?
     var reaped = false
 
@@ -273,7 +274,7 @@ final class Monitor: @unchecked Sendable {
             if let s = child?.stdin, s >= 0 { close(s) }  // (StdinOnce may have closed it already)
             if ch.control >= 0 { close(ch.control) }
             child = nil
-            if code == 137, controller?.page.pointee.oom == 1 {
+            if code == 137, let controller, controller.oomKilled || controller.page.pointee.oom == 1 {
                 st.oomKilled = true
                 save("oom")
             }

@@ -9,7 +9,7 @@ struct ResourceLimits: Codable, Equatable, Sendable {
     var period: UInt64 = 100_000
 
     // JSON booleans also bridge to NSNumber. Avoid wrapping a large unsigned value into -1.
-    private static func integer(_ key: String, in host: [String: Any]) throws -> Int64 {
+    static func integer(_ key: String, in host: [String: Any]) throws -> Int64 {
         guard let value = host[key] else { return 0 }
         guard let n = value as? NSNumber, CFGetTypeID(n) != CFBooleanGetTypeID(), let result = Int64(n.stringValue) else {
             throw APIError(400, "\(key) must be a signed 64-bit integer")
@@ -65,7 +65,7 @@ extension API {
         let old = c.hostConfig
         let merged = try ResourceLimits.merging(changes, into: old)
         let limits = try ResourceLimits.parse(merged)
-        let previous = try ResourceLimits.parse(old)
+        let previous = try? ResourceLimits.parse(old)  // (nil: stored before limits were checked, or the Mac has fewer CPUs now)
         let warnings = limitWarnings(changes)
         let path = "\(dir)/containers/\(c.id).json"
         // Serialize the existence check and write with the monitor's AutoRemove.
@@ -82,14 +82,19 @@ extension API {
             throw error
         }
         let state = c.state
-        if limits != previous && (state == "running" || state == "restarting") {
+        // (told again when the record has them already: a server that ended between the two left the monitor untold)
+        let asked = try ["Memory", "NanoCpus", "CpuQuota", "CpuPeriod"].contains { try ResourceLimits.integer($0, in: changes) != 0 }
+        if limits != previous || asked, state == "running" || state == "restarting" {
+            // Each command carries a revision (the Mac's uptime, which a server's restart keeps rising), and the
+            // monitor refuses one older than the last it took: a command that timed out cannot undo its rollback.
             func apply(_ value: ResourceLimits) -> Bool {
-                ask(c.socket, "limits \(value.memory) \(value.quota) \(value.period)", timeout: 2) == "ok"
+                let revision = DispatchTime.now().uptimeNanoseconds
+                return ask(c.socket, "limits \(value.memory) \(value.quota) \(value.period) \(revision)", timeout: 2) == "ok"
             }
             if !apply(limits) {
                 c.hostConfig = old
                 try persist()
-                _ = apply(previous)
+                if let previous { _ = apply(previous) }
                 throw APIError(409, "Container \(c.id) did not acknowledge the new limits")
             }
         }

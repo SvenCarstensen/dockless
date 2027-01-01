@@ -66,13 +66,15 @@ usual size. A client that falls so far behind that a file it had not read is gon
   `statfs` gives `/proc` its Linux type, by which systemd tells that it is mounted.
   Following a link out of `/proc` gives the target's device number.
   `/sys/fs/cgroup` is a [cgroup v2 mount](../Sources/CDockless/sys/cgroup.c), read-only as Docker's is,
-  with one cgroup per container. The monitor and the engine share a fresh file mapped
-  for each run. The monitor publishes the [limits](usage.md#cpu-and-memory-limits)
-  and throttle counters there. The engine uses the memory limit when assigning 16 KiB
-  chunks and records an out-of-memory exit in the same mapping. The monitor separately
-  checks the engine's macOS footprint, including memory outside the guest allocator.
-  It measures CPU time across the engine's threads and stops the engine when it has spent
-  the period's quota. A throttle ending leaves a user-paused container paused.
+  with one cgroup per container. The monitor holds the [limits](usage.md#cpu-and-memory-limits) and
+  shows them, with its throttle counters, in a file mapped afresh for each run, which the engine reads
+  (and can write: the monitor never takes a limit back from it). The memory limit is the guest's RAM:
+  the engine holds itself to it when it hands out 16 KiB chunks, and an allocation over it ends the
+  container with the out-of-memory mark in the file. The monitor kills the engine's group only when
+  its macOS footprint passes the limit by 256 MiB more. It samples the engine's CPU time, all its
+  threads', and stops the group for the rest of the period when the quota is spent; it samples again
+  when what is left would be spent at the last rate (1 to 10 ms), so an idle container costs little.
+  A throttle ending leaves a user-paused container paused.
   The [live cgroup files](../Sources/CDockless/vm/cgroup.c) include `cpu.max`, `cpu.stat`,
   `memory.max`, `memory.current`, `pids.current` and the process lists.
   CPU time and memory are the engine process's. A mount of the container's own at that path covers the view. Faults

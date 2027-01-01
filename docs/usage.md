@@ -221,14 +221,17 @@ take effect while the container runs and persist across restarts.
 - `--cpus=0.5` gives the engine 50 ms of CPU time per 100 ms of elapsed time. Two busy
   threads can spend it in 25 ms. Alternatively, use `--cpu-period` and `--cpu-quota` in
   microseconds. Set the quota to `-1` to remove it. The monitor samples CPU usage, so short
-  bursts can exceed the quota. Excess time is charged to subsequent periods.
-- `--memory` limits guest RAM allocations and the engine's macOS memory footprint.
-  This includes engine overhead, so leave room for it. The engine can briefly exceed
-  the footprint limit between samples. If it runs out of memory the whole container
-  exits with code 137 and `docker inspect` reports `State.OOMKilled`. Lowering the limit
-  below current usage can also end the container. The guest RAM ceiling remains 16 GiB.
-- These controls apply to containers started through the Docker API. They exclude separate
-  host helpers such as the GPU renderer. The read-only cgroup files report the CPU quota
+  bursts can exceed the quota. Excess time is charged to subsequent periods. While throttled,
+  the whole engine waits, its network forwarding included.
+- `--memory` limits the guest's RAM. What the engine needs on top of it (some 15 to 25 MiB,
+  more with the translator's code) is not counted, up to 256 MiB more; past that the container
+  is killed too. When the guest runs out of memory, the whole container exits with code 137
+  (not only the process that asked, as Linux's OOM killer would) and `docker inspect` reports
+  `State.OOMKilled`. Lowering the limit below current usage ends the container at its next
+  allocation. The guest RAM ceiling remains 16 GiB.
+- These controls apply to containers started through the Docker API. The CPU time and memory
+  of separate host helpers such as the GPU renderer are not counted, though a throttle stops them
+  with the engine. The read-only cgroup files report the CPU quota
   and memory limit, including changes made by `docker update`.
 
 ### Stats

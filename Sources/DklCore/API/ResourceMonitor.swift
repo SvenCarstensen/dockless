@@ -36,7 +36,7 @@ private final class ResourceWatch {
         var event = kevent64_s()
         let n: Int32
         if let delay {
-            var timeout = timespec(tv_sec: 0, tv_nsec: delay)
+            var timeout = timespec(tv_sec: delay / 1_000_000_000, tv_nsec: delay % 1_000_000_000)
             n = kevent64(queue, nil, 0, &event, 1, 0, &timeout)
         } else {
             n = kevent64(queue, nil, 0, &event, 1, 0, nil)
@@ -46,12 +46,19 @@ private final class ResourceWatch {
 }
 
 // One per engine generation. Only the monitor's main thread samples and signals the engine.
-// Updates and manual pauses are serialized with sampling by Monitor.cond.
+// Updates and manual pauses are serialized with sampling by Monitor.cond. The limits are the
+// monitor's own: the page only shows them to the engine, which can write to it.
 final class ResourceMonitor {
+    // What the engine's footprint may hold beyond the memory limit before the container is killed: the
+    // limit is the guest's RAM, which the engine holds itself to (vm/memory.c); this catches the rest
+    static let footprintHeadroom: UInt64 = 256 << 20
+
     let page: UnsafeMutablePointer<dkl_resources>
+    private var limits = ResourceLimits()
     private var watch: ResourceWatch?
     private var budget: CPUBudget?
     private(set) var throttled = false
+    private(set) var oomKilled = false
     private var failedSamples = 0
 
     init(path: String, limits: ResourceLimits) throws {
@@ -65,54 +72,63 @@ final class ResourceMonitor {
     func start(_ pid: pid_t) {
         page.pointee.pid = UInt64(pid)
         watch = ResourceWatch(pid)
-        if page.pointee.quota > 0 {
-            budget = CPUBudget(quota: page.pointee.quota, period: page.pointee.period, now: DispatchTime.now().uptimeNanoseconds, cpu: 0)
+        if limits.quota > 0 {
+            budget = CPUBudget(quota: limits.quota, period: limits.period, now: DispatchTime.now().uptimeNanoseconds, cpu: 0)
         }
     }
 
-    func configure(_ limits: ResourceLimits) {
-        if limits.quota != page.pointee.quota || limits.period != page.pointee.period { budget = nil }
-        page.pointee.memory = limits.memory
-        page.pointee.period = limits.period
-        page.pointee.quota = limits.quota
+    func configure(_ new: ResourceLimits) {
+        if new.quota != limits.quota || new.period != limits.period { budget = nil }
+        limits = new
+        page.pointee.memory = new.memory
+        page.pointee.period = new.period
+        page.pointee.quota = new.quota
         watch?.wake()
     }
 
-    // Only the unreaped child is ever signalled. A manual pause and a quota stop are independent.
+    // The next sample's delay in nanoseconds (nil: none until the engine ends or the limits change).
+    // Only the unreaped child is ever signalled, with its whole group (the GPU renderer and the sound
+    // helper with it, as a stop has it). A manual pause and a quota stop are independent.
     func sample(_ pid: pid_t, paused: Bool) -> Int? {
-        let q = page.pointee.quota
-        let memory = page.pointee.memory
+        let q = limits.quota
+        let memory = limits.memory
+        guard q > 0 || memory > 0 else {
+            if throttled {
+                if !paused && kill(-pid, SIGCONT) != 0 { return 1_000_000 }
+                throttled = false
+            }
+            return nil
+        }
+        guard let u = API.usage(pid) else {
+            // A process on its way out may already have lost its counters. Never let a
+            // persistent accounting failure silently disable enforcement.
+            failedSamples += 1
+            if failedSamples == 10 { kill(-pid, SIGKILL) }
+            return 1_000_000
+        }
+        failedSamples = 0
+        if memory > 0 && u.memory > memory &+ Self.footprintHeadroom {
+            if kill(-pid, SIGKILL) == 0 { oomKilled = true }
+            return 1_000_000
+        }
         var stop = false
-        if q > 0 || memory > 0 {
-            guard let u = API.usage(pid) else {
-                // A process on its way out may already have lost its counters. Never let a
-                // persistent accounting failure silently disable enforcement.
-                failedSamples += 1
-                if failedSamples == 10 { kill(pid, SIGKILL) }
-                return 1_000_000
-            }
-            failedSamples = 0
-            if memory > 0 && u.memory > memory {
-                if kill(pid, SIGKILL) == 0 { page.pointee.oom = 1 }
-                return 1_000_000
-            }
-            if q > 0 {
-                let now = DispatchTime.now().uptimeNanoseconds
-                var b = budget ?? CPUBudget(quota: q, period: page.pointee.period, now: now, cpu: u.cpu)
-                let old = b
-                stop = b.sample(now: now, cpu: u.cpu)
-                page.pointee.periods &+= b.periods - old.periods
-                page.pointee.throttled &+= b.throttledPeriods - old.throttledPeriods
-                page.pointee.nanos &+= b.throttledNanos - old.throttledNanos
-                budget = b
-            }
+        var delay: UInt64 = 100_000_000  // the footprint's check alone
+        if q > 0 {
+            let now = DispatchTime.now().uptimeNanoseconds
+            var b = budget ?? CPUBudget(quota: q, period: limits.period, now: now, cpu: u.cpu)
+            let old = b
+            stop = b.sample(now: now, cpu: u.cpu)
+            page.pointee.periods &+= b.periods - old.periods
+            page.pointee.throttled &+= b.throttledPeriods - old.throttledPeriods
+            page.pointee.nanos &+= b.throttledNanos - old.throttledNanos
+            budget = b
+            delay = min(delay, b.nextSample(now: now))
         }
         if stop != throttled {
             if !paused && kill(-pid, stop ? SIGSTOP : SIGCONT) != 0 { return 1_000_000 }
             throttled = stop
         }
-        if q > 0 { return 1_000_000 }
-        return memory > 0 ? 5_000_000 : nil
+        return Int(delay)
     }
 
     func wait(_ delay: Int?) {
@@ -143,12 +159,14 @@ extension Monitor {
     }
 
     func changeLimits(_ words: [String]) -> Bool {
-        guard !spec.exec, words.count == 4, let memory = Int64(words[1]), let quota = Int64(words[2]), let period = Int64(words[3]),
+        guard !spec.exec, words.count == 5, let memory = Int64(words[1]), let quota = Int64(words[2]), let period = Int64(words[3]),
+            let revision = UInt64(words[4]),
             let value = try? ResourceLimits.parse(["Memory": memory, "CpuQuota": quota, "CpuPeriod": period])
         else { return false }
         cond.lock()
         defer { cond.unlock() }
-        guard !stopping && !finished && (st.state == "running" || st.state == "restarting") else { return false }
+        guard !stopping && !finished && (st.state == "running" || st.state == "restarting"), revision > limitsRevision else { return false }
+        limitsRevision = revision
         limits = value
         controller?.configure(value)
         return true

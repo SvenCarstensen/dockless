@@ -47,3 +47,17 @@ import Testing
     #expect(!stop3)
     #expect(budget.periods == 10 && budget.throttledPeriods == 1)
 }
+
+// The next sample comes when what is left would be spent at the last rate (1 to 10 ms), or at the
+// period's end when stopped: an idle engine is looked at every 10 ms, a busy one more often.
+@Test func nextSampleFollowsTheRateAndThePeriod() {
+    var budget = CPUBudget(quota: 25_000, period: 100_000, now: 0, cpu: 0)  // a quarter of a core
+    _ = budget.sample(now: 10_000_000, cpu: 0)
+    #expect(budget.nextSample(now: 10_000_000) == 10_000_000)  // idle: the longest wait
+    _ = budget.sample(now: 20_000_000, cpu: 20_000_000)  // two CPUs' worth: 5 ms left, spent in 2.5 ms
+    #expect(budget.nextSample(now: 20_000_000) == 2_500_000)
+    _ = budget.sample(now: 21_000_000, cpu: 24_900_000)  // 0.1 ms left: the shortest wait
+    #expect(budget.nextSample(now: 21_000_000) == 1_000_000)
+    _ = budget.sample(now: 22_000_000, cpu: 26_000_000)  // spent: stopped until the period ends
+    #expect(budget.nextSample(now: 22_000_000) == 78_000_000)
+}
