@@ -231,7 +231,7 @@ take effect while the container runs and persist across restarts.
   `State.OOMKilled`. Lowering the limit below current usage ends the container at its next
   allocation. The guest RAM ceiling remains 16 GiB.
 - These controls apply to containers started through the Docker API. The CPU time and memory
-  of separate host helpers such as the GPU renderer are not counted. The read-only cgroup files report the CPU quota
+  of separate host helpers such as the GPU renderer are not counted. The root cgroup files report the CPU quota
   and memory limit, including changes made by `docker update`.
 
 ### Stats
@@ -266,12 +266,14 @@ epoll, are omitted. Builds print warnings after the affected `RUN` step.
 
 ## Known limitations
 
-- Use [trusted images](architecture.md#security). The `--privileged` flag grants
-  guest capabilities, but applications still lack Linux namespaces, cgroups they can change,
-  the `mount` system call, iptables, FUSE, raw sockets and io_uring.
-  Only limited CPU information and the container's own cgroup are available in `/sys`.
-- CPU affinity (`--cpuset-cpus`), CPU shares, memory reservations, swap limits and PID limits
-  are unsupported. See [CPU and memory limits](#cpu-and-memory-limits) for supported options.
+- Use [trusted images](architecture.md#security). The `--privileged` flag grants guest
+  capabilities. With `CAP_SYS_ADMIN`, programs can mount filesystems within the guest,
+  create mount, UTS, IPC, PID and cgroup namespaces and manage child cgroups with
+  the `pids` controller. User, network and time namespaces, OverlayFS, iptables, FUSE,
+  raw sockets and io_uring remain unsupported.
+- The Docker API does not support CPU affinity (`--cpuset-cpus`), CPU shares,
+  memory reservations, swap limits or `--pids-limit`. See
+  [CPU and memory limits](#cpu-and-memory-limits) for supported options.
 - `ptrace` covers what `strace`, LeakSanitizer and `gdb` use: stops, system call
   tracing, events, reading and writing registers and memory, single-step, and
   hardware breakpoints and watchpoints. A watchpoint does not see what a system
