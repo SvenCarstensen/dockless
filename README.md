@@ -94,6 +94,8 @@ export DOCKER_HOST=unix://$HOME/.dockless/docker.sock
 With `dockless service install`, the first connection starts the server.
 You can also [run it manually](docs/usage.md#connecting-clients) with `dockless serve`.
 
+[Dockless Desk](https://github.com/SvenCarstensen/dockless-desk) is a menu bar app for macOS by Sven Carstensen.
+
 ## Compatibility
 
 Use [CPU and memory limits](docs/usage.md#cpu-and-memory-limits) with Docker or Compose.
