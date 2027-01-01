@@ -6,6 +6,8 @@ import Foundation
 // container's monitor, which otherwise blocks until the engine exits.
 private final class ResourceWatch {
     let queue: Int32
+    private(set) var exited = false  // told of its exit, which comes once, and may come before it can be reaped
+    private var first = true
 
     init?(_ pid: pid_t) {
         queue = kqueue()
@@ -32,7 +34,10 @@ private final class ResourceWatch {
         _ = kevent64(queue, &user, 1, nil, 0, 0, nil)
     }
 
-    func wait(_ delay: Int?) {
+    func wait(_ limit: Int?) {
+        // (the first for a second at most: an exit under way as the child was added might not be told)
+        let delay = exited ? 1_000_000 : first ? min(limit ?? .max, 1_000_000_000) : limit
+        first = false
         var event = kevent64_s()
         let n: Int32
         if let delay {
@@ -42,6 +47,7 @@ private final class ResourceWatch {
             n = kevent64(queue, nil, 0, &event, 1, 0, nil)
         }
         if n < 0 && errno != EINTR { usleep(1000) }
+        if n > 0 && event.filter == Int16(EVFILT_PROC) { exited = true }
     }
 }
 
