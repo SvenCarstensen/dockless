@@ -220,9 +220,10 @@ take effect while the container runs and persist across restarts.
 
 - `--cpus=0.5` gives the engine 50 ms of CPU time per 100 ms of elapsed time. Two busy
   threads can spend it in 25 ms. Alternatively, use `--cpu-period` and `--cpu-quota` in
-  microseconds. Set the quota to `-1` to remove it. The monitor samples CPU usage, so short
-  bursts can exceed the quota. Excess time is charged to subsequent periods. While throttled,
-  the whole engine waits, its network forwarding included.
+  microseconds. Set the quota to `-1` to remove it. CPU time of the engine's own counts
+  too, and a system call under way is not cut short: what goes over the quota is taken from the
+  next periods. While throttled, the container's programs wait and the engine still carries its
+  connections.
 - `--memory` limits the guest's RAM. What the engine needs on top of it (some 15 to 25 MiB,
   more with the translator's code) is not counted, up to 256 MiB more; past that the container
   is killed too. When the guest runs out of memory, the whole container exits with code 137
@@ -230,8 +231,7 @@ take effect while the container runs and persist across restarts.
   `State.OOMKilled`. Lowering the limit below current usage ends the container at its next
   allocation. The guest RAM ceiling remains 16 GiB.
 - These controls apply to containers started through the Docker API. The CPU time and memory
-  of separate host helpers such as the GPU renderer are not counted, though a throttle stops them
-  with the engine. The read-only cgroup files report the CPU quota
+  of separate host helpers such as the GPU renderer are not counted. The read-only cgroup files report the CPU quota
   and memory limit, including changes made by `docker update`.
 
 ### Stats

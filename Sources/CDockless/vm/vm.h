@@ -726,6 +726,15 @@ void vm_mem_closed(int h);
 int vm_mem_io(vtask_t *t, int nr, const uint64_t *a, int64_t *r);
 int vm_mem_source(vtask_t *t, int fd);  // fd is one: its host file is empty, so no call moves bytes from that
 char *cgroup_text(enum cgroup_live file, size_t *len);  // vm/cgroup.c: malloced, NULL without memory (proc_lock held)
+// vm/cpu_quota.c: a guest thread goes in by OPEN, waits at SHUT, and wakes the governor at QUIET (or in spite of SHUT)
+enum { GATE_OPEN, GATE_SHUT, GATE_QUIET };
+extern int cpu_gate_state, cpu_gate_vcpus;
+void cpu_gate_wait(vtask_t *t, int signals);  // until it opens, the task is to end or, with signals, has one to take
+void cpu_gate_entered(void);      // one is in guest code, while not OPEN
+void cpu_gate_more(void);         // more vCPUs than cpu_gate_vcpus
+void cpu_gate_look(void);         // those waiting look at what has come for them
+void cpu_quota_changed(void);     // the page's quota is new, or the engine is (the governor made with the first one)
+int vcpus_held(void);             // how many vCPUs tasks have (task.c)
 extern dkl_resources *engine_resources;  // --resources, NULL for an engine without a monitor
 uint64_t ram_used(void);  // bytes of guest memory in use
 int64_t vm_maps_query(vtask_t *t, int fd, uint64_t addr);

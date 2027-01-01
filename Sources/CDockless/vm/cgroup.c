@@ -1,4 +1,4 @@
-// Values for the live files in sys/cgroup.c. The monitor supplies limits and throttling counters.
+// Values for the live files in sys/cgroup.c. The monitor supplies the limits, vm/cpu_quota.c the throttling counters.
 // Usage covers the entire engine, including execs and health checks, as in DklCore/API/Stats.swift.
 #include "vm.h"
 #include <libproc.h>

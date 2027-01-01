@@ -78,9 +78,7 @@ final class ResourceMonitor {
     func start(_ pid: pid_t) {
         page.pointee.pid = UInt64(pid)
         watch = ResourceWatch(pid)
-        if limits.quota > 0 {
-            budget = CPUBudget(quota: limits.quota, period: limits.period, now: DispatchTime.now().uptimeNanoseconds, cpu: 0)
-        }
+        if limits.quota > 0 { budget = CPUBudget(backstop: limits, now: DispatchTime.now().uptimeNanoseconds, cpu: 0) }
     }
 
     func configure(_ new: ResourceLimits) {
@@ -118,15 +116,11 @@ final class ResourceMonitor {
             return 1_000_000
         }
         var stop = false
-        var delay: UInt64 = 100_000_000  // the footprint's check alone
-        if q > 0 {
+        var delay: UInt64 = memory > 0 ? 100_000_000 : .max  // the footprint's check alone
+        if q > 0 {  // (the engine holds its guest to the quota itself: this stops one that does not)
             let now = DispatchTime.now().uptimeNanoseconds
-            var b = budget ?? CPUBudget(quota: q, period: limits.period, now: now, cpu: u.cpu)
-            let old = b
+            var b = budget ?? CPUBudget(backstop: limits, now: now, cpu: u.cpu)
             stop = b.sample(now: now, cpu: u.cpu)
-            page.pointee.periods &+= b.periods - old.periods
-            page.pointee.throttled &+= b.throttledPeriods - old.throttledPeriods
-            page.pointee.nanos &+= b.throttledNanos - old.throttledNanos
             budget = b
             delay = min(delay, b.nextSample(now: now))
         }
@@ -164,6 +158,13 @@ extension Monitor {
         }.code
     }
 
+    // the engine told to read its page again (cond held); false: not told, as one paused whose pipe is full
+    @discardableResult
+    func tellLimits() -> Bool {
+        guard !reaped, let ch = child, ch.control >= 0 else { return true }
+        return "limits\n".withCString { write(ch.control, $0, strlen($0)) } == 7
+    }
+
     func changeLimits(_ words: [String]) -> Bool {
         guard !spec.exec, words.count == 5, let memory = Int64(words[1]), let quota = Int64(words[2]), let period = Int64(words[3]),
             let revision = UInt64(words[4]),
@@ -175,6 +176,6 @@ extension Monitor {
         limitsRevision = revision
         limits = value
         controller?.configure(value)
-        return true
+        return tellLimits()
     }
 }

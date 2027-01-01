@@ -2290,6 +2290,38 @@ import Testing
         #expect(state["ExitCode"] as? Int == 137, "\(state)")
     }
 
+    // A quota given to a container that runs without one, its threads (more than there are vCPUs) in guest code and
+    // never leaving it: they are taken out, all together held to it, and still end at once when stopped
+    @Test func cpuQuotaReachesThreadsThatSpin() throws {
+        let server = try Self.startServer()
+        defer {
+            _ = try? Self.call("DELETE", "/containers/cgs?force=1")
+            Self.stopServer(server)
+        }
+        try Self.alpine()
+        let spin = "for i in $(seq 70); do (while :; do :; done) & done; while :; do :; done"
+        #expect(try Self.call("POST", "/containers/create?name=cgs", ["Image": "alpine:3.22", "Cmd": ["sh", "-c", spin]]).status == 201)
+        #expect(try Self.call("POST", "/containers/cgs/start").status == 204)
+        func stats() throws -> (cpu: Double, periods: Int, throttled: Int) {
+            let s = try Self.json("GET", "/containers/cgs/stats?stream=false&one-shot=true")["cpu_stats"] as? [String: Any] ?? [:]
+            let t = s["throttling_data"] as? [String: Any] ?? [:]
+            let used = (s["cpu_usage"] as? [String: Any])?["total_usage"] as? Int ?? 0
+            return (Double(used) / 1e9, t["periods"] as? Int ?? 0, t["throttled_periods"] as? Int ?? 0)
+        }
+        usleep(500_000)
+        #expect(try stats().periods == 0)
+        #expect(try Self.call("POST", "/containers/cgs/update", ["NanoCpus": 200_000_000]).status == 200)
+        usleep(300_000)
+        let (s0, t0) = (try stats(), Date())
+        usleep(2_000_000)
+        let (s1, wall) = (try stats(), Date().timeIntervalSince(t0))
+        #expect(s1.cpu - s0.cpu > wall * 0.1 && s1.cpu - s0.cpu < wall * 0.3, "\(s1.cpu - s0.cpu) s in \(wall) s")
+        #expect(s1.throttled > s0.throttled)
+        let asked = Date()
+        #expect(try Self.call("POST", "/containers/cgs/stop?t=5").status == 204)
+        #expect(Date().timeIntervalSince(asked) < 4)
+    }
+
     // the calls of Guest/tmpcalls.c, memseals.c, nodecalls.c and fdcalls.c in a container with --tmpfs: its root a name store, their
     // answers those of a plain root (ContainerTests has what they are), i386's too
     @Test func tmpfsAndMemfdCallsInANameStore() throws {

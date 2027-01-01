@@ -71,10 +71,13 @@ usual size. A client that falls so far behind that a file it had not read is gon
   (and can write: the monitor never takes a limit back from it). The memory limit is the guest's RAM:
   the engine holds itself to it when it hands out 16 KiB chunks, and an allocation over it ends the
   container with the out-of-memory mark in the file. The monitor kills the engine's group only when
-  its macOS footprint passes the limit by 256 MiB more. It samples the engine's CPU time, all its
-  threads', and stops the group for the rest of the period when the quota is spent; it samples again
-  when what is left would be spent at the last rate (1 to 10 ms), so an idle container costs little.
-  A throttle ending leaves a user-paused container paused.
+  its macOS footprint passes the limit by 256 MiB more. The CPU quota the
+  [engine](../Sources/CDockless/vm/cpu_quota.c) keeps too: one thread looks at the CPU time of the whole
+  engine, next when what is left of the period's quota could be spent at the earliest, and not at all while
+  no guest thread runs. Once it is spent, every vCPU is kicked out of guest code and the guest's threads
+  wait to go back in until the next period (a signal is taken meanwhile), while the engine's own go on. The monitor looks about once a
+  second, and stops with `SIGSTOP` an engine that uses half more than the quota and a fifth of a CPU:
+  one that no longer holds its guest. That ending leaves a user-paused container paused.
   The [live cgroup files](../Sources/CDockless/vm/cgroup.c) include `cpu.max`, `cpu.stat`,
   `memory.max`, `memory.current`, `pids.current` and the process lists.
   CPU time and memory are the engine process's. A mount of the container's own at that path covers the view. Faults

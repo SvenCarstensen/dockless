@@ -31,7 +31,7 @@ typedef struct dkl_options {
 // The monitor and its engine map one fresh file per run. Times are in microseconds except nanos.
 typedef struct dkl_resources {
   uint64_t memory, quota, period;  // 0 bytes or 0 quota: unlimited
-  uint64_t periods, throttled, nanos;  // the monitor's CPU counters
+  uint64_t periods, throttled, nanos;  // the engine's CPU counters (vm/cpu_quota.c)
   uint64_t oom, pid;  // the engine sets oom before exiting on a guest allocation failure
 } dkl_resources;
 __attribute__((visibility("default"))) dkl_resources *dkl_resources_create(const char *path);
@@ -52,7 +52,7 @@ __attribute__((visibility("default"))) int dkl_exec(const dkl_options *o, const 
 // --resources FILE: the monitor's limits and counters, shared with the engine (vm/cgroup.c);
 // --net-counts FILE (made anew): what the container's sockets send and receive over eth0, for docker stats (sys/netcount.c);
 // --hostname is the name uname gives (the Mac's otherwise); --control-fd: an inherited fd a server writes
-// Linux signal numbers to, a line each, for the container's first process (with --exec, the exec's).
+// Linux signal numbers to, a line each (or "limits": --resources' FILE has new ones), for the container's first process (with --exec, the exec's).
 // --accept-execs: the engine makes docker exec's processes (vm/exec.c); --exec: PATH run in ROOT's engine instead, as its client (client.c).
 __attribute__((visibility("default"))) int dkl_main(int argc, char **argv);
 __attribute__((visibility("default"))) int dkl_audio_main(void);

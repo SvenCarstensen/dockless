@@ -95,6 +95,7 @@ static pthread_mutex_t vcpu_lock = PTHREAD_MUTEX_INITIALIZER;
 static struct want { struct want *next; pthread_cond_t cond; int got; } *want_head, **want_tail = &want_head;  // those waiting, in turn
 enum { IDLE_LONG = 1000000, ASK_AGAIN = 1000000 };  // ns: a wait long enough to be asked, one asked long ago
 
+int vcpus_held(void) { return VCPU_SLOTS - vcpu_free; }
 // as many free as aimed at, those on their way counted
 static int vcpu_plenty(void) { return vcpu_free + vcpu_asked - vcpu_wanting >= VCPU_RESERVE; }
 // (vcpu_lock held) one waiting task asked for its vCPU: the longest waiting, if for some time (any: however short).
@@ -134,6 +135,12 @@ static void vcpu_take(vtask_t *t, const regs_t *r) {
     want_tail = &w.next;
     vcpu_wanting++;
     while (!w.got) {
+      if (__atomic_load_n(&cpu_gate_state, __ATOMIC_SEQ_CST) == GATE_SHUT && !t->dead) {  // (those at the gate keep theirs)
+        pthread_mutex_unlock(&vcpu_lock);
+        cpu_gate_wait(t, 0);
+        pthread_mutex_lock(&vcpu_lock);
+        continue;
+      }
       vcpu_reclaim(vcpu_asked < vcpu_wanting);
       struct timespec ms = {0, 1000000};
       pthread_cond_timedwait_relative_np(&w.cond, &vcpu_lock, &ms);
@@ -145,6 +152,7 @@ static void vcpu_take(vtask_t *t, const regs_t *r) {
   vcpu_of[t->vcpu_slot = k] = t;
   if (!vcpu_plenty()) vcpu_reclaim(0);
   pthread_mutex_unlock(&vcpu_lock);
+  if (vcpus_held() > __atomic_load_n(&cpu_gate_vcpus, __ATOMIC_SEQ_CST)) cpu_gate_more();
   vcpu_create(&t->vcpu, t->mm, t->tso);
   vcpu_set_regs(&t->vcpu, r);
   t->has_vcpu = 1;
@@ -491,6 +499,16 @@ static void task_run(vtask_t *t) {
     dkl_caps_cur = &t->caps;
     if (t->dead) return;
     if (first) { first = 0; spilled = 1; goto resume; }
+    // (not on the way to an exception already taken, nor with a flush unfinished, which others may wait for: the
+    // governor kicks it again)
+    if (__atomic_load_n(&cpu_gate_state, __ATOMIC_SEQ_CST) == GATE_SHUT && !retry && !t->vcpu.flush_gen) {
+      // (a signal is taken as it comes, without going in: a program that ends by it, or a stop, does not wait its
+      // turn. One that interrupted x86 code has to go in first, to the block's end)
+      int ready = !t->fex || spilled;
+      cpu_gate_wait(t, ready);
+      if (t->dead) return;
+      if (ready && deliverable(t)) goto resume;
+    }
     if (t->fex) {
       fex_step(t->fex, __atomic_load_n(&t->pt.step, __ATOMIC_RELAXED), &t->mm->lock);
       fex_enter(t->fex, &t->mm->lock);
@@ -501,6 +519,14 @@ static void task_run(vtask_t *t) {
     // (after counting itself in: memory.c frees waiting chunks at once only while no vCPU runs, every one
     // flushing before it runs again while some wait; a flush lost with a vCPU is asked again here too)
     __atomic_add_fetch(&vcpus_in_guest, 1, __ATOMIC_SEQ_CST);
+    int gate = __atomic_load_n(&cpu_gate_state, __ATOMIC_SEQ_CST);
+    if (gate == GATE_SHUT && !retry && !t->vcpu.flush_gen) {  // (shut since it was looked at: the kick may have come before)
+      __atomic_sub_fetch(&vcpus_in_guest, 1, __ATOMIC_SEQ_CST);
+      __atomic_store_n(&t->in_guest, 0, __ATOMIC_SEQ_CST);
+      spilled = 0;  // (in the translation arena already, fex_enter: as one interrupted there, no stop or wait for long)
+      continue;
+    }
+    if (gate != GATE_OPEN) cpu_gate_entered();
     // Not while going back in to hand the host an exception already taken: a flush now would return past it.
     // That runs no EL0 code, and the flush comes on the next entry.
     if (!retry) {
@@ -845,6 +871,7 @@ int vm_start(const char *path, char **argv, char **envp, const char *host, const
   if (r) return vm_launch_error(STDERR_FILENO, path, r, 0);
   host_signals(dkl_tty_path() != NULL);
   host_control();
+  cpu_quota_changed();
   r = proc_launch(p, path, argv, envp);
   if (r) {
     dkl_cwd = dkl_gcwd = dkl_groot = NULL;

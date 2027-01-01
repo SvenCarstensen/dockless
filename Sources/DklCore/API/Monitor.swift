@@ -204,6 +204,7 @@ final class Monitor: @unchecked Sendable {
             child = ch
             reaped = false
             controller?.start(ch.pid)
+            tellLimits()  // (changed since it was spawned, perhaps)
             stdinClosed = false
             let g = DispatchGroup()
             for o in ch.output {

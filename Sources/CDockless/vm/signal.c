@@ -72,6 +72,7 @@ static void rekick(int tid, uint64_t serial, int round) {
 }
 // proc_lock held; the signal (or dead) is already set
 void kick(vtask_t *t) {
+  cpu_gate_look();
   if (t->dead || t->proc->stopped) gpu_wake();
   if (t->host && !pthread_equal(t->host, pthread_self())) {
     if (t->has_vcpu) vcpu_kick(&t->vcpu);
@@ -276,7 +277,7 @@ void host_signals(int tty) {
 
 // The control fd a server gives the engine (`run --control-fd N`): a Linux signal number per line,
 // for the container's first process. It carries any of Linux's 64 signals, the real-time ones too,
-// which no Mac signal could. Its end (the server gone) changes nothing.
+// which no Mac signal could. A line "limits" says that the page of --resources has new ones. Its end (the server gone) changes nothing.
 int dkl_control_fd = -1;
 void control_signal(int sig) {
   if (sig < 1 || sig > 64) return;
@@ -300,7 +301,7 @@ void host_control(void) {
       return;
     }
     for (ssize_t i = 0; i < k; i++) {
-      if (b[i] == '\n') { line[n] = 0; control_signal(atoi(line)); n = 0; }
+      if (b[i] == '\n') { line[n] = 0; n = 0; if (!strcmp(line, "limits")) cpu_quota_changed(); else control_signal(atoi(line)); }
       else if (n + 1 < sizeof line) line[n++] = b[i];
     }
   });

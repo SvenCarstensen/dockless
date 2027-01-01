@@ -1,5 +1,6 @@
-// CPU time is the sum over all engine threads. Unused time expires at a boundary,
-// but an overshoot (many threads between samples) is charged to subsequent periods.
+// The monitor's own look at an engine's CPU time, against an engine that does not hold its guest to the quota
+// (CDockless's vm/cpu_quota.c does that, period by period). CPU time is the sum over all engine threads. Unused
+// time expires at a boundary, but an overshoot is charged to subsequent periods.
 struct CPUBudget {
     private let quota: UInt64
     private let period: UInt64
@@ -9,11 +10,8 @@ struct CPUBudget {
     private var spent: UInt64 = 0
     private var stopped = false
     private var cores: UInt64 = 1  // how many CPUs' worth the engine used since the last sample (at least 1)
-    private(set) var periods: UInt64 = 0
-    private(set) var throttledPeriods: UInt64 = 0
-    private(set) var throttledNanos: UInt64 = 0
 
-    // Docker specifies microseconds. The monitor samples both clocks in nanoseconds.
+    // in microseconds, as Docker's; the two clocks in nanoseconds
     init(quota: UInt64, period: UInt64, now: UInt64, cpu: UInt64) {
         self.quota = quota * 1000
         self.period = period * 1000
@@ -22,17 +20,21 @@ struct CPUBudget {
         lastCPU = cpu
     }
 
+    // Half more than the limits give, over a second, and a fifth of a CPU for the engine's start and its own threads,
+    // which do not wait: nothing an engine at work comes to
+    init(backstop limits: ResourceLimits, now: UInt64, cpu: UInt64) {
+        let quota = Double(limits.quota) / Double(limits.period) * 1_500_000 + 200_000
+        self.init(quota: UInt64(min(quota, 1e12)), period: 1_000_000, now: now, cpu: cpu)
+    }
+
     mutating func sample(now: UInt64, cpu: UInt64) -> Bool {
         guard quota > 0 else { return false }
-        if stopped { throttledNanos += now - lastTime }
         if now > lastTime { cores = max(1, ((cpu > lastCPU ? cpu - lastCPU : 0) + now - lastTime - 1) / (now - lastTime)) }
         lastTime = now
         if cpu > lastCPU { spent += cpu - lastCPU }
         lastCPU = max(cpu, lastCPU)
         let crossed = (now - start) / period
         if crossed > 0 {
-            periods += crossed
-            if stopped { throttledPeriods += crossed }
             // Only multiply when the result fits in the outstanding CPU time.
             spent = crossed > spent / quota ? 0 : spent - crossed * quota
             start += crossed * period
@@ -42,11 +44,9 @@ struct CPUBudget {
     }
 
     // When to sample next (ns from now): when what is left of the quota would be spent at the rate of the
-    // last interval, or at the period's end when stopped; between 1 ms and 10 ms, so that a sudden rise
-    // overshoots by at most 10 ms a CPU, which the next periods are charged with like any overshoot.
+    // last interval, or at the period's end when stopped; between 10 ms and 1 s.
     func nextSample(now: UInt64) -> UInt64 {
-        let floor: UInt64 = 1_000_000
-        if stopped { return max(floor, start + period > now ? start + period - now : 0) }
-        return min(max(floor, (quota > spent ? quota - spent : 0) / cores), 10_000_000)
+        let wait = stopped ? (start + period > now ? start + period - now : 0) : (quota > spent ? quota - spent : 0) / cores
+        return min(max(wait, 10_000_000), 1_000_000_000)
     }
 }
